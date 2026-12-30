@@ -2,7 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { t } from "../i18n";
 import { pt } from "../i18n/presets";
-import { PROVIDER_NAMES, seatTitle } from "../model";
+import { modelName, PROVIDER_NAMES, seatTitle } from "../model";
 import { numbered } from "../seats";
 import { seatColors } from "../../../src/session/seat-colors.js";
 import { withoutSeat, withSeat } from "../lineup";
@@ -16,7 +16,7 @@ import { SeatAvatar } from "./SeatAvatar";
 import { Seg } from "./Seg";
 import { VoiceField } from "./Dictation";
 
-/** "Claude · sonnet"; without a model of its own, the one the agent starts with. */
+/** The seat's model; without one of its own, the one its agent starts with. */
 function AgentName({ provider, model }: { provider: ProviderId; model?: string }) {
   const [name, setName] = useState<string | null>(null);
   useEffect(() => {
@@ -31,7 +31,8 @@ function AgentName({ provider, model }: { provider: ProviderId; model?: string }
   }, [provider, model]);
   return (
     <span>
-      {PROVIDER_NAMES[provider]} · {name ?? model ?? t("default model")}
+      {provider !== "claude" && `${PROVIDER_NAMES[provider]} · `}
+      {name ?? (model ? modelName(model) : t("default model"))}
     </span>
   );
 }

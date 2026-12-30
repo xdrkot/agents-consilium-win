@@ -3,7 +3,8 @@ import { useKept } from "../kept";
 import { api } from "../api";
 import { t, tn } from "../i18n";
 import { pt } from "../i18n/presets";
-import { initials, PROVIDER_NAMES } from "../model";
+import { modelName, seatColor } from "../model";
+import { seatColors } from "../../../src/session/seat-colors.js";
 import { withTransition } from "../motion";
 import { DEFAULT_PANEL, isOwn } from "../lineup";
 import { draftOf, missingAgents, runsOf, useDisconnected } from "../panels";
@@ -11,7 +12,6 @@ import type { Meta, MetaPanel, PanelDraft, SessionSummary, Space } from "../type
 import { Icon } from "./icons";
 import { MissingAgents, PanelForm, PanelSeats } from "./PanelForm";
 import { depthLabel } from "./sessionOptions";
-import { LIMIT_COLORS } from "../limitRows";
 import { Skel } from "./Skeleton";
 
 /** What the right side shows: a panel, or the form of a new one, empty or made from `from`. */
@@ -134,16 +134,17 @@ function copyName(p: MetaPanel, panels: MetaPanel[]): string {
 }
 
 function PanelCard({ p, on, note, onPick }: { p: MetaPanel; on: boolean; note: string; onPick: () => void }) {
+  const colors = seatColors(p.participants);
   return (
     <button type="button" class="panel-card enter" aria-pressed={on} onClick={onPick}>
       <span class="grow">
         <b>{pt(p.name)}</b>
         <span>{note}</span>
       </span>
-      <span class="panel-agents" role="img" aria-label={[...new Set(p.participants.map((x) => PROVIDER_NAMES[x.provider]))].join(", ")}>
-        {p.participants.map((x) => (
-          <span key={x.id} class="avatar sm" style={`background:${LIMIT_COLORS[x.provider]}`} title={`${pt(x.roleTitle)} · ${PROVIDER_NAMES[x.provider]}`}>
-            {initials(PROVIDER_NAMES[x.provider]!)}
+      <span class="panel-agents" role="img" aria-label={[...new Set(p.participants.map((x) => modelName(x.model, x.provider)))].join(", ")}>
+        {p.participants.map((x, i) => (
+          <span key={x.id} class="avatar sm" style={`background:${seatColor(colors[i]!)}`} title={`${pt(x.roleTitle)} · ${modelName(x.model, x.provider)}`}>
+            {x.provider === "claude" ? modelName(x.model)[0] : modelName(undefined, x.provider).slice(0, 2)}
           </span>
         ))}
       </span>

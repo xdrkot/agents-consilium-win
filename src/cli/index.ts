@@ -7,11 +7,8 @@ import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { Command, Option } from "commander";
 import { createAgent } from "../agents/factory.js";
-import { sessionsFolderWarning } from "../agents/isolation.js";
 import { PROVIDERS, type ProviderId } from "../agents/providers.js";
-import { API_DEFAULT_MODELS } from "../agents/api-agent.js";
-import { connections, KEY_ENV } from "../agents/connections.js";
-import { readSettings, verifyKey } from "../setup/setup.js";
+import { readSettings } from "../setup/setup.js";
 import os from "node:os";
 import { ConfigError, listPresets, loadPanel, USER_DIR } from "../config/load.js";
 import { runDoctor } from "../doctor/doctor.js";
@@ -27,36 +24,30 @@ const collect = (v: string, prev: string[]) => [...prev, v];
 
 const program = new Command();
 
-program.name("consilium").description("Рольовий консіліум агентів на підписках").version(appVersion());
+program.name("consilium").description("Рольовий консиліум агентів Claude, Gemini і GPT на ваших входах").version(appVersion());
 
 program
   .command("doctor")
   .description("Перевірити CLI агентів, вхід і роботу через ACP")
-  .addOption(
-    new Option("--only <providers>", "лише ці провайдери, через кому")
-      .default("claude,gemini,gpt")
-      .argParser((v: string) => v.split(",").map((s) => s.trim()).filter(Boolean)),
-  )
-  .option("--live", "зробити мінімальні реальні виклики (витрачає ліміти підписки)", false)
+  .addOption(new Option("--only <providers>", "лише ці агенти, через кому").argParser((v: string) => v.split(",").map((s) => s.trim()).filter(Boolean)))
+  .option("--live", "зробити мінімальні реальні виклики (витрачає ліміти)", false)
   .option("--probe", "з --live: перевірити читання файлу, заборону запису і веб-доступ через ACP", false)
   .option("--timeout <seconds>", "таймаут одного виклику", (v: string) => Number(v) * 1000, 180_000)
   .option("--report <dir>", "куди зберегти JSON-звіт", "sessions")
-  .option("-o, --out <dir>", "тека сесій, яку перевірити на чужі інструкції", "sessions")
-  .action(async (o: { only: string[] | string; live: boolean; probe: boolean; timeout: number; report: string; out: string }) => {
-    const only = Array.isArray(o.only) ? o.only : o.only.split(",");
-    const unknown = only.filter((p) => !(p in PROVIDERS));
+  .action(async (o: { only?: string[]; live: boolean; probe: boolean; timeout: number; report: string }) => {
+    const all = Object.keys(PROVIDERS) as ProviderId[];
+    const unknown = (o.only ?? []).filter((p) => !(p in PROVIDERS));
     if (unknown.length) {
-      console.error(`Невідомі провайдери: ${unknown.join(", ")}. Доступні: ${Object.keys(PROVIDERS).join(", ")}`);
+      console.error(`Невідомі агенти: ${unknown.join(", ")}. Доступні: ${all.join(", ")}`);
       process.exitCode = 2;
       return;
     }
     const reports = await runDoctor({
-      providers: only as ProviderId[],
+      providers: (o.only as ProviderId[] | undefined) ?? all,
       live: o.live,
       probe: o.probe,
       timeoutMs: o.timeout,
       log: (l) => console.log(l),
-      sessionsDir: path.resolve(o.out),
     });
     await mkdir(o.report, { recursive: true });
     const file = path.join(o.report, `doctor-${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
@@ -93,7 +84,7 @@ program
       let project: SessionRequest["project"];
       if (o.project) {
         const { panel } = await loadPanel(o.panel);
-        console.log(o.selection === "keyword" ? "Шукаю потрібне в документації проєкту…" : `Бібліотекар (${PROVIDERS[panel.moderator.provider].label}) відбирає контекст із проєкту…`);
+        console.log(o.selection === "keyword" ? "Шукаю потрібне в документації проєкту…" : `Бібліотекар відбирає контекст із проєкту…`);
         const draft = await prepareContext(
           { path: path.resolve(o.project), selection: o.selection === "keyword" ? "keyword" : "librarian", budgetKb: o.budget, agentNotes: o.agentNotes },
           question,
@@ -136,8 +127,6 @@ program
         out,
       );
       console.log(`Сесія: ${session.dir}`);
-      const isolation = await sessionsFolderWarning(out);
-      if (isolation) console.warn(`Увага, паритет порушено: ${isolation}`);
       for (const pack of session.packs) console.log(`Пакет контексту: ${pack.entries.length} фрагментів, sha256 ${pack.sha256.slice(0, 12)}`);
       if (!session.packs.length && session.materials.length) console.log(`Матеріали: ${session.materials.length} файл(ів)`);
 
@@ -200,7 +189,7 @@ if (devTools) {
     .description("Оцінка: набір питань із відомими відповідями через панелі й окремих агентів")
     .argument("[set]", "набір питань: basic-uk, basic-en або власний з evals/*.yaml", "basic-uk")
     .option("-p, --panels <names>", "панелі через кому")
-    .option("-a, --agents <names>", "агенти без консиліуму через кому, за потреби з моделлю: claude:sonnet,gpt")
+    .option("-a, --agents <names>", "агенти без консиліуму через кому: opus,sonnet (моделі Claude), gpt, gemini")
     .option("--resume <id>", "продовжити призупинений прогін")
     .option("-d, --depth <depth>", "глибина: fast, standard або deep", "fast")
     .option("-o, --out <dir>", "тека сесій (типово тека додатка)")
@@ -215,40 +204,6 @@ if (devTools) {
       }
     });
 }
-
-program
-  .command("connect <provider>")
-  .description("Підключити агента через підписку (CLI) або API-ключ")
-  .option("--api", "працювати напряму через API з ключем (оплата за токени)", false)
-  .option("--subscription", "працювати через CLI і підписку (типово)", false)
-  .option("--key-stdin", "прочитати API-ключ зі stdin і зберегти його", false)
-  .option("--remove-key", "видалити збережений API-ключ", false)
-  .action(async (provider: string, o: { api: boolean; subscription: boolean; keyStdin: boolean; removeKey: boolean }) => {
-    if (!(provider in PROVIDERS)) {
-      console.error(`Невідомий провайдер: ${provider}. Доступні: ${Object.keys(PROVIDERS).join(", ")}`);
-      process.exitCode = 2;
-      return;
-    }
-    const id = provider as ProviderId;
-    if (o.keyStdin) {
-      const chunks: Buffer[] = [];
-      for await (const c of process.stdin) chunks.push(c as Buffer);
-      const key = Buffer.concat(chunks).toString("utf8").trim();
-      const check = await verifyKey(id, connections, key);
-      if (check.rejected) {
-        console.error(`Ключ не прийнято: ${check.error}`);
-        process.exitCode = 1;
-        return;
-      }
-      if (!check.ok) console.error(`Увага: ${check.error}. Ключ збережено без перевірки.`);
-      await connections.saveKey(id, key);
-    }
-    if (o.removeKey) await connections.removeKey(id);
-    if (o.api || o.subscription) await connections.setMode(id, o.api ? "api" : "subscription");
-    const st = await connections.status(id);
-    const key = st.keySource ? `ключ ••••${st.keyTail} (${st.keySource === "env" ? KEY_ENV[id].join(" / ") : st.keySource === "keychain" ? `Keychain, ${KEY_ENV[id].join(" / ")}` : "збережено"})` : `ключа немає (збережіть через --key-stdin, додайте в Keychain з іменем ${KEY_ENV[id][0]} або задайте змінну)`;
-    console.log(`${PROVIDERS[id].label}: ${st.mode === "api" ? `API, модель за замовчуванням ${API_DEFAULT_MODELS[id]}, ${key}` : "підписка через CLI"}`);
-  });
 
 program
   .command("serve")
@@ -313,7 +268,6 @@ program
       // The headless server's output goes to a log file: never put the access token there.
       console.log(`Консиліум: ${o.headless ? `http://${shown}:${port}/ (фоновий режим для агентів)` : url}${o.demo ? "  (демо-агенти)" : ""}`);
       console.log(`Сесії: ${path.resolve(out)}`);
-      void sessionsFolderWarning(out).then((w) => w && console.warn(`Увага, паритет порушено: ${w}`));
       console.log("Зупинити: Ctrl+C");
       if (!existsSync(path.join(defaultWebDir(), "index.html"))) console.log("Вебінтерфейс ще не зібраний: npm run build:web");
       if (o.open) openInBrowser(url);
@@ -342,13 +296,13 @@ program
 
 program
   .command("usage")
-  .description("Використання підписок консиліумом за місяць")
+  .description("Використання лімітів консиліумом за місяць")
   .option("-m, --month <YYYY-MM>", "місяць", new Date().toISOString().slice(0, 7))
   .action(async (o: { month: string }) => {
     const rows = await summarizeLedger(LEDGER, o.month);
     if (!rows.length) return console.log(`За ${o.month} сесій немає.`);
     for (const r of rows) console.log(`${r.provider}: сесій ${r.sessions}, ходів ${r.turns} (невдалих ${r.failedTurns}), ~${r.minutes} хв`);
-    console.log("Точний залишок лімітів видно лише в налаштуваннях акаунтів провайдерів.");
+    console.log("Точний залишок лімітів видно лише в налаштуваннях акаунтів.");
   });
 
 /** The folder the desktop app keeps sessions in, so a CLI run shows up there too. */
@@ -367,7 +321,7 @@ await program.parseAsync(process.argv, { from: "node" });
 
 function openInBrowser(url: string): void {
   const [cmd, args] =
-    process.platform === "darwin" ? ["open", [url]] : process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : ["xdg-open", [url]];
+    process.platform === "darwin" ? ["open", [url]] : process.platform === "win32" ? ["rundll32", ["url.dll,FileProtocolHandler", url]] : ["xdg-open", [url]];
   try {
     spawn(cmd, args, { stdio: "ignore", detached: true }).on("error", () => console.log("Не вдалося відкрити браузер, відкрийте адресу вище вручну.")).unref();
   } catch {

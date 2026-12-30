@@ -12,7 +12,7 @@ const ID = "2026-12-27-queue";
 const role = (id: string) => ({ id, title: id, summary: "", prompt: "" });
 const seats = [
   { id: "engineer", label: "A", provider: "claude", role: role("engineer"), transport: "acp" },
-  { id: "economist", label: "B", provider: "gemini", role: role("economist"), transport: "acp" },
+  { id: "economist", label: "B", provider: "claude", model: "opus", role: role("economist"), transport: "acp" },
 ];
 const REPORT = "## Short answer\nKeep Go.\n\n## Participants' positions\n**engineer (A).** Go fits.\n\n**economist (B).** It does not pay off.\n";
 const answered = (seat: string) => ({ type: "answered", seat, round: 0, thesis: `${seat} says`, confidence: 0.7, durationMs: 1000, text: "Because.", position: { thesis: `${seat} says`, arguments: [], sources: [], questions: [], confidence: 0.7 } });

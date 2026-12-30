@@ -1,17 +1,15 @@
 import { z } from "zod";
-import { ALL_PROVIDERS } from "../../setup/setup.js";
 import type { RouteRequest, ServerContext } from "../context.js";
 import type { PastRuns } from "../forecast.js";
 import { HttpError, readJson, sendJson } from "../http.js";
 import type { PlannedLaunches } from "../planned.js";
 import { PlannedSchema } from "../schemas.js";
 
-/** GET /api/forecast: how long past runs took; ?limits=1 adds what they used and the providers that have no subscription limit. */
-export async function handleForecast(ctx: ServerContext, pastRuns: PastRuns, { req, res, url, parts }: RouteRequest): Promise<void> {
+/** GET /api/forecast: how long past runs took; ?limits=1 adds what they used. */
+export async function handleForecast(pastRuns: PastRuns, { req, res, url, parts }: RouteRequest): Promise<void> {
   if (parts.length !== 2 || req.method !== "GET") throw new HttpError(404, "not found");
   if (url.searchParams.get("limits") !== "1") return sendJson(res, 200, { runs: await pastRuns.list(false) });
-  const modes = await Promise.all(ALL_PROVIDERS.map((p) => ctx.store.mode(p)));
-  return sendJson(res, 200, { runs: await pastRuns.list(true), apiKey: ALL_PROVIDERS.filter((_, i) => modes[i] === "api") });
+  return sendJson(res, 200, { runs: await pastRuns.list(true) });
 }
 
 /** GET /api/planned; POST /api/planned {at, request}; DELETE /api/planned/:id */

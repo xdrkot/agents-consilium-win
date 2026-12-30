@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { codexExecutable, codexPlanEnv } from "../agents/codex.js";
 import { environmentReady } from "../process/environment.js";
 import type { ProviderRateLimits, RateLimitWindow } from "../server/usage.js";
 
@@ -9,6 +10,7 @@ interface CodexWindow {
 }
 
 interface CodexSnapshot {
+  planType?: string | null;
   primary?: CodexWindow | null;
   secondary?: CodexWindow | null;
 }
@@ -20,15 +22,21 @@ interface CodexSnapshot {
  */
 export async function readCodexLimits(timeoutMs = 15_000): Promise<ProviderRateLimits | null> {
   await environmentReady();
+  const bin = await codexExecutable().catch(() => null);
+  if (!bin) return null;
   return new Promise((resolve) => {
     let done = false;
     let buf = "";
-    const child = spawn("codex", ["app-server"], { stdio: ["pipe", "pipe", "ignore"] });
+    // npm installs Codex on Windows as a `.cmd`, which only a shell starts; the path is quoted and nothing else is passed.
+    const shell = /\.(cmd|bat)$/i.test(bin);
+    const child = spawn(shell ? `"${bin}"` : bin, ["app-server"], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true, shell, env: codexPlanEnv() as NodeJS.ProcessEnv });
     const finish = (v: ProviderRateLimits | null) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      child.kill();
+      // Its stdin closing ends the server itself, also behind a wrapper script; the kill is for a stuck one.
+      child.stdin.end();
+      setTimeout(() => child.kill(), 2000).unref();
       resolve(v);
     };
     const timer = setTimeout(() => finish(null), timeoutMs);
@@ -67,19 +75,20 @@ export async function readCodexLimits(timeoutMs = 15_000): Promise<ProviderRateL
   });
 }
 
-/** Maps a `account/rateLimits/read` result to our five-hour / seven-day windows. */
+/** Maps a `account/rateLimits/read` result to our windows; the free plan has only one, of 30 days. */
 export function codexLimitsFrom(result: unknown, now = new Date()): ProviderRateLimits | null {
   const r = result as { rateLimits?: CodexSnapshot | null; rateLimitsByLimitId?: Record<string, CodexSnapshot | undefined> } | undefined;
   const snap = r?.rateLimitsByLimitId?.codex ?? r?.rateLimits;
   if (!snap) return null;
-  const out: ProviderRateLimits = { provider: "gpt", at: now.toISOString() };
+  const out: ProviderRateLimits = { provider: "gpt", at: now.toISOString(), ...(snap.planType ? { plan: snap.planType } : {}) };
   for (const w of [snap.primary, snap.secondary]) {
     if (!w || typeof w.usedPercent !== "number") continue;
     const win: RateLimitWindow = { percent: Math.round(w.usedPercent) };
     if (typeof w.resetsAt === "number") win.resetsAt = new Date(w.resetsAt * 1000).toISOString();
     const mins = w.windowDurationMins ?? 0;
     if (mins > 0 && mins <= 24 * 60) out.fiveHour ??= win;
+    else if (mins > 14 * 24 * 60) out.month ??= win;
     else out.sevenDay ??= win;
   }
-  return out.fiveHour || out.sevenDay ? out : null;
+  return out.fiveHour || out.sevenDay || out.month ? out : null;
 }

@@ -86,7 +86,7 @@ describe("moderator prompts", () => {
 });
 
 describe("focus of the next round", () => {
-  const panel = PanelSchema.parse({ name: "T", rounds: { critique: 2, early_stop: true }, moderator: { provider: "claude" }, participants: [{ id: "a", provider: "claude", role: "analyst" }, { id: "b", provider: "gemini", role: "analyst" }] });
+  const panel = PanelSchema.parse({ name: "T", rounds: { critique: 2, early_stop: true }, moderator: { provider: "claude" }, participants: [{ id: "a", provider: "claude", role: "analyst" }, { id: "b", provider: "claude", model: "opus", role: "analyst" }] });
   const roles = new Map([["analyst", RoleSchema.parse({ id: "analyst", title: "Analyst", prompt: "Analyse." })]]);
 
   it("goes from the moderator's check to every participant's next critique", async () => {
@@ -97,5 +97,18 @@ describe("focus of the next round", () => {
       expect(first).not.toContain("Is the price per seat?");
       expect(second).toContain("Is the price per seat?");
     }
+  });
+});
+
+describe("the language of an answer", () => {
+  it("follows the question, also when the role is written in another one", async () => {
+    const { openingPrompt, participantInstructions } = await import("../src/prompts/builder.js");
+    const role = { id: "analyst", title: "Аналітик", prompt: "Ти системний аналітик." } as Parameters<typeof openingPrompt>[0]["role"];
+    const seat = { label: "A", roleTitle: role.title };
+    const opening = openingPrompt({ question: "Move to pnpm?", role, seat, materials: [], language: "auto" });
+    // After the question: a small model follows what it read last.
+    expect(opening.indexOf("not in the language of your role description")).toBeGreaterThan(opening.indexOf("Move to pnpm?"));
+    expect(openingPrompt({ question: "Move to pnpm?", role, seat, materials: [], language: "uk" })).not.toContain("not in the language of your role description");
+    expect(participantInstructions({ seat, role })).toMatch(/each turn tells you which one to use/);
   });
 });

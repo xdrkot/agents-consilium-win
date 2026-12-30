@@ -13,9 +13,9 @@ module.exports = {
   extraMetadata: { consiliumChannel: "dev" },
   directories: { ...build.directories, output: "release-dev" },
   mac: { ...build.mac, icon: "desktop/build/icon-dev.png" },
+  win: { ...build.win, icon: "desktop/build/icon-dev.png" },
+  linux: { ...build.linux, icon: "desktop/build/icon-dev.png" },
   dmg: { ...build.dmg, title: "Consilium Dev" },
   // The release build owns consilium:// links.
   protocols: [],
-  // The dev build never updates itself: no latest-mac.yml, no app-update.yml.
-  publish: null,
 };

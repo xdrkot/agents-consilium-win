@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Panel } from "../config/schema.js";
 import type { Schedule } from "./schedule.js";
+import { replaceFile } from "../storage/json-file.js";
 
 /** What a session of a series knows about its place in it. */
 export interface SeriesRun {
@@ -85,7 +86,7 @@ export class SeriesStore {
       await mkdir(path.dirname(this.file), { recursive: true });
       const tmp = `${this.file}.${process.pid}.tmp`;
       await writeFile(tmp, JSON.stringify({ series: next }, null, 2) + "\n");
-      await rename(tmp, this.file);
+      await replaceFile(tmp, this.file);
     });
     this.queue = run.catch(() => {});
     return run;
@@ -102,7 +103,7 @@ export function materialInputs(dir: string, materials: { path: string; source: s
   const uploaded = new Map<string, string>();
   const previous = new Set<string>();
   for (const m of materials) {
-    const [, top, ...rest] = m.path.split(path.sep);
+    const [, top, ...rest] = m.path.split("/");
     if (!top || (top === "project" && rest.length)) continue;
     if (top === "previous-sessions" && rest.length) {
       previous.add(path.basename(m.path, ".md"));

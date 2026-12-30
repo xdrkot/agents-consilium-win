@@ -6,6 +6,7 @@ import { budgetLabel, budgetTokens, SpaceBadge } from "../spaces";
 import type { ProjectPeek, Space, SpacesInfo } from "../types";
 import { Icon } from "./icons";
 import { t } from "../i18n";
+import { isPath, PATH_EXAMPLE } from "../system";
 import { Seg } from "./Seg";
 
 /**
@@ -36,7 +37,7 @@ export function SpaceSettings({ info, space, onClose, onSaved, onRemoved }: { in
   const add = async (path: string) => {
     const v = path.trim();
     if (!v) return;
-    if (!v.startsWith("/")) return setError(t("A full folder path is needed, for example /Users/you/code/app"));
+    if (!isPath(v)) return setError(t("A full folder path is needed, for example {path}", { path: PATH_EXAMPLE }));
     setBusy(true);
     setError(null);
     try {
@@ -116,7 +117,7 @@ export function SpaceSettings({ info, space, onClose, onSaved, onRemoved }: { in
                     id="space-path"
                     autoFocus
                     value={typed}
-                    placeholder="/Users/you/code/project"
+                    placeholder={PATH_EXAMPLE}
                     onInput={(e) => (setTyped((e.target as HTMLInputElement).value), setError(null))}
                     onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), void add(typed))}
                   />
@@ -172,7 +173,7 @@ export function SpaceSettings({ info, space, onClose, onSaved, onRemoved }: { in
                 </div>
                 {current.budgetKb >= 1024 ? (
                   <span class="hint warn">
-                    {t("Above 512 KB every participant needs a 1M-token context window. Claude and Gemini have it; in Codex (GPT) it has to be turned on, and the subscription limit runs out faster.")}
+                    {t("Above 512 KB every participant needs a 1M-token context window. Not every model and plan has it, GPT sees only the first 160 KB, and the limits run out faster.")}
                   </span>
                 ) : (
                   <span class="hint muted">{t("All participants get the same pack, so the limit counts for each of them.")}</span>

@@ -240,7 +240,8 @@ export interface PanelParticipant {
 export interface Moderator {
   provider: ProviderId;
   model?: string;
-  fallback?: ProviderId;
+  /** Another model of the same provider, or another provider's id. */
+  fallback?: string;
 }
 
 /** A panel as its form edits it and the server saves it. */
@@ -286,7 +287,7 @@ export interface SessionDetail extends SessionSummary {
   /** Why the last report regeneration failed; the old report stays. */
   regenerateError?: string;
   /** Subscription limits this consilium used, per provider, in percentage points. */
-  limitsSpent?: { provider: string; fiveHour?: { points: number; reset?: boolean }; sevenDay?: { points: number; reset?: boolean } }[];
+  limitsSpent?: { provider: string; fiveHour?: { points: number; reset?: boolean }; sevenDay?: { points: number; reset?: boolean }; month?: { points: number; reset?: boolean } }[];
   /** Tokens each provider's agents reported over the session (input excludes the cache counters). */
   tokensUsed?: { provider: string; input: number; output: number; cachedRead: number; cachedWrite: number; thought?: number }[];
   /** Scripted demo agents ran it: questions after the report use no limits either. */
@@ -376,8 +377,6 @@ export interface Meta {
   devTools?: boolean;
   /** The launch forecast is turned on (dev builds). */
   forecast?: boolean;
-  /** The file with connection modes and keys, when it exists but could not be read. */
-  unreadableConnections?: string;
 }
 
 /** A launch put off until a limit resets (dev builds). */
@@ -392,7 +391,7 @@ export interface PlannedLaunch {
 export interface Usage {
   month: string;
   providers: { provider: string; sessions: number; turns: number; failedTurns: number; minutes: number }[];
-  rateLimits: { provider: string; at: string; fiveHour?: { percent: number; resetsAt?: string }; sevenDay?: { percent: number; resetsAt?: string } }[];
+  rateLimits: { provider: string; at: string; plan?: string; fiveHour?: { percent: number; resetsAt?: string }; sevenDay?: { percent: number; resetsAt?: string }; month?: { percent: number; resetsAt?: string } }[];
 }
 
 export interface AgentStatus {
@@ -411,30 +410,17 @@ export interface AgentStatus {
   installNote: string;
   login: string;
   loginNote: string;
-  mode: ConnectionMode;
-  keySource: "saved" | "keychain" | "env" | null;
-  keyTail?: string;
-  keyEncrypted: boolean;
-  canEncrypt: boolean;
-  keyEnv: string[];
-  keyPage: string;
-  apiDefaultModel: string;
 }
-
-export type ConnectionMode = "subscription" | "api";
 
 export interface SetupStatus {
   agents: AgentStatus[];
-  node: string | null;
   onboarded: boolean;
   sessionsDir: string;
   sessionsDirChangeable: boolean;
   /** Outside agents may start a consilium over MCP (`consilium mcp`). */
   allowAgents: boolean;
-  /** The bridge script MCP clients run; null when this server has no agent access. */
-  agentBridge: { command: string } | null;
-  /** The file with connection modes and keys, when it exists but could not be read. */
-  unreadableConnections?: string;
+  /** How an MCP client starts the bridge; null when this server has no agent access. */
+  agentBridge: { command: string; args: string[]; env?: Record<string, string> } | null;
 }
 
 export interface ProviderModels {
@@ -513,7 +499,7 @@ export interface EvalQuestion {
 }
 
 /** What to compare: a panel, or one agent answering without a consilium. */
-export type EvalChoice = { panel: string } | { agent: ProviderId };
+export type EvalChoice = { panel: string } | { agent: ProviderId; model?: string };
 
 export interface EvalColumn {
   id: string;

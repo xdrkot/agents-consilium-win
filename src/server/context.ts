@@ -1,5 +1,4 @@
 import type { AgentFactory } from "../agents/factory.js";
-import type { ConnectionStore } from "../agents/connections.js";
 import type { ProviderId } from "../agents/providers.js";
 import type { ConfigDirs } from "../config/load.js";
 import type { EvalManager } from "../eval/runner.js";
@@ -39,12 +38,10 @@ export interface ServerOptions {
   plannedDir?: string;
   /** The desktop app may move the sessions folder from the onboarding; `serve -o` keeps its folder. */
   sessionsDirChangeable?: boolean;
-  /** Ask the local `codex app-server` for the ChatGPT plan limits (no model call). */
+  /** Ask the installed Codex and Antigravity for their plans' limits (no model call). */
   liveLimits?: boolean;
   /** Model lists for the setup screen; defaults to asking each agent over ACP. */
   listModels?: (provider: ProviderId) => Promise<ProviderModels>;
-  /** Connection modes and API keys; the app-wide store by default. */
-  connections?: ConnectionStore;
   /**
    * Token for outside agents (the `consilium mcp` bridge), sent as `Authorization: Bearer ...`.
    * It opens only /api/agent/*, and only while the person allows agents in the settings.
@@ -68,7 +65,6 @@ export interface ServerContext {
   series: SeriesManager;
   decisions: DecisionManager;
   spaces: SpaceStore;
-  store: ConnectionStore;
   settingsFile: string;
   ledger: string | null;
   /** Replaced when the sessions folder moves. */
@@ -94,9 +90,4 @@ export function takeDraft(drafts: ServerContext["drafts"], id: string): ContextD
   const d = drafts.get(id);
   if (!d) throw new HttpError(404, "the context draft expired; prepare the context again");
   return d;
-}
-
-export async function unreadableConnections(store: ConnectionStore): Promise<{ unreadableConnections?: string }> {
-  const file = await store.unreadable();
-  return file ? { unreadableConnections: file } : {};
 }

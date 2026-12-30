@@ -13,10 +13,8 @@ function choices(panels?: string, agents?: string): ColumnChoice[] {
   return [
     ...names(panels).map((panel) => ({ panel })),
     ...names(agents).map((a) => {
-      const [agent, ...model] = a.split(":");
-      const parsed = ColumnChoiceSchema.safeParse({ agent, ...(model.length ? { model: model.join(":") } : {}) });
-      if (!parsed.success) throw new Error(`невідомий агент '${a}'; доступні: claude, gemini, gpt`);
-      return parsed.data;
+      const [, agent = "claude", model] = /^(claude|gemini|gpt)?:?(.*)$/.exec(a)!;
+      return ColumnChoiceSchema.parse({ agent, ...(model ? { model } : {}) });
     }),
   ];
 }
@@ -28,13 +26,13 @@ const duration = (ms: number) => {
 
 export async function evalCommand(set: string, o: { panels?: string; agents?: string; resume?: string; depth?: string; out: string; yes: boolean; demo: boolean }): Promise<void> {
   // The server object wires sessions, limits and the ledger together; it never listens here.
-  const { evals } = createConsiliumServer({ sessionsDir: o.out, createAgent: o.demo ? demoFactory(300) : createAgent, liveLimits: !o.demo, ...(o.demo ? { ledger: null } : {}) });
+  const { evals } = createConsiliumServer({ sessionsDir: o.out, createAgent: o.demo ? demoFactory(300) : createAgent, ...(o.demo ? { ledger: null } : {}) });
   let run: EvalView;
   if (o.resume) run = await evals.resume(o.resume);
   else {
     const columns = choices(o.panels, o.agents);
     const depth = DepthSchema.parse(o.depth ?? "fast");
-    if (!columns.length) throw new Error("вкажіть --panels і/або --agents, наприклад --panels expert --agents claude,gpt");
+    if (!columns.length) throw new Error("вкажіть --panels і/або --agents, наприклад --panels expert --agents opus,sonnet");
     const f = await evals.forecast(set, columns);
     console.log(`Запусків: ${f.runs}, приблизно ${duration(f.ms)}${f.basedOn ? "" : " (минулих консиліумів немає, оцінка груба)"}`);
     for (const l of f.limits) console.log(`  5-годинний ліміт ${l.provider}: ${l.percent === null ? "немає даних" : `≈${l.percent}%`}`);

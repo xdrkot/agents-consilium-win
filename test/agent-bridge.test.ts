@@ -12,7 +12,6 @@ import { runBridge } from "../src/mcp/bridge.js";
 import { readAgentApi, removeAgentApi, writeAgentApi } from "../src/mcp/discovery.js";
 import { runConsilium, type ConsiliumResult } from "../src/orchestrator/orchestrator.js";
 import { CHECKPOINT_FILE, prepareSession } from "../src/session/run.js";
-import { ConnectionStore } from "../src/agents/connections.js";
 import { fakeFactory } from "./fakes/fake-agent.js";
 
 const closers: (() => void)[] = [];
@@ -34,7 +33,6 @@ async function setup() {
     configDirs: { builtin: BUILTIN_DIR, user: path.join(root, "user") },
     settingsFile: path.join(root, "user", "settings.json"),
     spacesFile: path.join(root, "user", "spaces.json"),
-    connections: new ConnectionStore(path.join(root, "user", "connections.json"), {}, async () => null),
     token: UI,
     agentToken: AGENT,
     onAgentStart: (s) => started.push(s),
@@ -99,9 +97,11 @@ describe("agent API", () => {
     // The UI token does not open the agent API, and the agent token cannot turn itself on.
     expect((await call("/api/agent/options", UI)).status).toBe(404);
     expect((await call("/api/setup", AGENT, { allowAgents: true })).status).toBe(404);
-    const info = (await (await call("/api/setup", UI)).json()) as { allowAgents: boolean; agentBridge: { command: string } | null };
+    const info = (await (await call("/api/setup", UI)).json()) as { allowAgents: boolean; agentBridge: { command: string; args: string[] } | null };
     expect(info.allowAgents).toBe(false);
-    expect(info.agentBridge?.command).toMatch(/bin[/\\]consilium-mcp$/);
+    // Node itself with the compiled entry: no shell script, so the same on every system.
+    expect(info.agentBridge?.command).toBe(process.execPath);
+    expect(info.agentBridge?.args).toEqual([expect.stringMatching(/dist[/\\]mcp[/\\]main\.js$/)]);
     expect((await call("/api/setup", UI, { allowAgents: true })).status).toBe(200);
     const on = await call("/api/agent/options", AGENT);
     expect(on.status).toBe(200);
@@ -430,7 +430,8 @@ describe("agent-api.json", () => {
   it("is written for this user only and removed only by its owner", async () => {
     const file = path.join(await mkdtemp(path.join(os.tmpdir(), "consilium-api-")), "agent-api.json");
     await writeAgentApi({ origin: "http://127.0.0.1:1", token: "t", pid: process.pid, kind: "serve" }, file);
-    expect((await stat(file)).mode & 0o777).toBe(0o600);
+    // Windows has no permission bits: the folder of the user's profile keeps others out.
+    if (process.platform !== "win32") expect((await stat(file)).mode & 0o777).toBe(0o600);
     expect(await readAgentApi(file)).toMatchObject({ token: "t" });
     await removeAgentApi(process.pid + 1, file);
     expect(await readAgentApi(file)).not.toBeNull();

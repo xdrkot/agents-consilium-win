@@ -1,13 +1,12 @@
-import { ApiAgent } from "../agents/api-agent.js";
 import type { AgentEvent, AgentTurnResult, TurnTokens } from "../agents/acp-agent.js";
 import type { ConsiliumAgent } from "../agents/agent.js";
 import type { AgentFactory } from "../agents/factory.js";
-import { modelRefused } from "../agents/model-error.js";
+import { limitUsedUp, modelRefused } from "../agents/model-error.js";
 import { PROVIDERS, type ProviderId } from "../agents/providers.js";
 import { loadSkills } from "../config/load.js";
-import type { Panel, Role, Scenario } from "../config/schema.js";
+import { fallbackModerator, type Panel, type Role, type Scenario } from "../config/schema.js";
 import type { Material } from "../materials/materials.js";
-import { attachmentsFor } from "../materials/attachments.js";
+import { allAttachments } from "../materials/attachments.js";
 import {
   critiquePrompt,
   formatFixPrompt,
@@ -39,8 +38,7 @@ export interface Seat {
   usedModel?: string;
   role: Role;
   stance?: string;
-  /** "api": the provider is connected by API key, whatever the panel's transport. */
-  transport: "acp" | "headless" | "api";
+  transport: "acp" | "headless";
   /** Runs a Deep Research turn before round 1. */
   deepResearch?: boolean;
   /** Its colour in the app, when the panel sets one. */
@@ -410,9 +408,10 @@ export async function regenerateReport(opts: {
   });
   // Older transcripts may predate a timeout field: fall back to ten minutes.
   const timeoutMs = Math.max(panel.turn_timeout || 600, result.dossiers?.length ? panel.research_timeout || 0 : 0) * 1000;
+  const fallback = fallbackModerator(panel.moderator);
   const candidates: { provider: ProviderId; model?: string; fallback: boolean }[] = [
     { ...moderatorModel(panel, result), fallback: false },
-    ...(panel.moderator.fallback ? [{ provider: panel.moderator.fallback, fallback: true }] : []),
+    ...(fallback ? [{ ...fallback, fallback: true }] : []),
   ];
   let turn: TurnRecord = { round: result.rounds.length, seat: "moderator", kind: "synthesis", prompt, text: "", ok: false, attempts: 0, durationMs: 0, events: [] };
   let error = "no moderator could start";
@@ -421,7 +420,7 @@ export async function regenerateReport(opts: {
     try {
       await agent.start(Math.min(timeoutMs, 120_000));
     } catch (e) {
-      error = `${c.provider} failed to start: ${errMsg(e)}`;
+      error = `${c.model ?? c.provider} failed to start: ${errMsg(e)}`;
       await agent.close().catch(() => {});
       continue;
     }
@@ -484,6 +483,7 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
   let moderatorStartError: string | undefined;
   let moderatorUsedModel: string | undefined;
   let moderatorChoice = moderatorModel(panel, resume);
+  const fallback = fallbackModerator(panel.moderator);
   const replacements: ModelReplacement[] = [...(resume?.replacements ?? [])];
   /** Seats that got another agent in this run: an earlier session id is not theirs. */
   const moved = new Set<string>();
@@ -507,8 +507,8 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
     void a?.close().catch(() => {});
   };
 
-  /** PDFs and images go with each participant session's first turn; later turns, and a resumed session, have them in context. */
-  const attachments = attachmentsFor(opts.materials, opts.workdir);
+  /** PDFs, images and, for agents without file tools, text go with each participant session's first turn; later turns, and a resumed session, have them in context. */
+  const attachments = allAttachments(opts.materials, opts.workdir);
   const attachedTo = new WeakSet<ConsiliumAgent>();
 
   /** One turn with the retry policy. Returns null when the agent should be dropped. */
@@ -563,7 +563,7 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
       if (r.ok && attach) attachedTo.add(agent);
       if (r.ok || r.error?.kind === "cancelled") return rec;
       const kindErr = r.error?.kind ?? "unknown";
-      const maxAttempts = modelRefused(r.error) ? 1 : kindErr === "rate_limit" ? delays.length + 1 : kindErr === "timeout" || kindErr === "unknown" ? 2 : 1;
+      const maxAttempts = modelRefused(r.error) || limitUsedUp(r.error) ? 1 : kindErr === "rate_limit" ? delays.length + 1 : kindErr === "timeout" || kindErr === "unknown" ? 2 : 1;
       if (attempt >= maxAttempts) return rec;
       const delayMs = kindErr === "rate_limit" ? (delays[attempt - 1] ?? 0) : 0;
       emit({ type: "retry", seat, attempt, reason: `${kindErr}: ${r.error?.message ?? ""}`, delayMs });
@@ -624,11 +624,11 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
   const continued = new Set<string>();
 
   /**
-   * A separate research session with read-only research subagents, for providers that have them
-   * over ACP (Claude). The discussion session stays as locked down as everyone else's.
+   * A separate research session with read-only research subagents, for providers that have them over ACP (Claude).
+   * The discussion session stays as locked down as everyone else's.
    */
   const researchSession = async (seat: Seat): Promise<ConsiliumAgent | null> => {
-    if (!PROVIDERS[seat.provider].researchSubagents || seat.transport !== "acp") return null;
+    if (seat.transport !== "acp" || !PROVIDERS[seat.provider].researchSubagents) return null;
     const agent = await opts.createAgent({ name: `${seat.id}-research`, provider: seat.provider, model: seat.model, transport: "acp", workdir: opts.workdir, subagents: true, instructions: seatInstructions(seat, scenario) }).catch(() => null);
     if (!agent) return null;
     const ok = await agent.start(Math.min(timeoutMs, 120_000)).then(
@@ -650,7 +650,7 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
     const apart = await researchSession(seat);
     if (apart) emit({ type: "research_team", seat: seat.id });
     const agent = apart ?? main;
-    const prompt = researchPrompt({ question: opts.question, role: seat.role, seat: { label: seat.label, roleTitle: seat.role.title }, materials: opts.materials, language: panel.language, scenario, stance: seat.stance, readsViaShell: PROVIDERS[seat.provider].sandboxedShell === true, subagents: !!apart });
+    const prompt = researchPrompt({ question: opts.question, role: seat.role, seat: { label: seat.label, roleTitle: seat.role.title }, materials: opts.materials, language: panel.language, scenario, stance: seat.stance, subagents: !!apart });
     // A stop closes the participants' sessions; the research session closes with them.
     const closeApart = stop?.until("summarize");
     void closeApart?.promise.then(() => void apart?.close().catch(() => {}));
@@ -788,18 +788,16 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
   };
 
   const replaceSeat = (seat: Seat, reason: string) => {
-    const transport = seat.transport === "api" ? (panel.participants.find((p) => p.id === seat.id)?.transport ?? panel.transport) : seat.transport;
     return replaceModel(
       seat.id,
       { provider: seat.provider, model: seat.model ?? seat.usedModel },
       reason,
       "summarize",
-      (to) => startOne(seat.id, to.provider, to.model, transport, seatInstructions(seat, scenario)),
+      (to) => startOne(seat.id, to.provider, to.model, seat.transport, seatInstructions(seat, scenario)),
       (to, agent) => {
         void agents.get(seat.id)?.close().catch(() => {});
         agents.set(seat.id, agent);
-        const api = agent instanceof ApiAgent;
-        Object.assign(seat, { provider: to.provider, model: api ? agent.model : to.model, usedModel: undefined, transport: api ? "api" : transport });
+        Object.assign(seat, { provider: to.provider, model: to.model, usedModel: undefined });
         // The new session has seen neither the discussion nor the seat's own dossier.
         if (rounds.length) needsPreamble.add(seat.id);
         if (dossiers.some((d) => d.seat === seat.id)) researchedApart.add(seat.id);
@@ -836,7 +834,7 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
     // A resumed run whose discussion is over only needs the moderator for the report.
     const toStart = discussionDone ? [] : seats.filter((s) => !dropped.some((d) => d.seat === s.id));
     const started = await Promise.allSettled([
-      ...toStart.map((s) => startOne(s.id, s.provider, s.model, s.transport === "api" ? "acp" : s.transport, seatInstructions(s, scenario), resume?.sessions?.[s.id])),
+      ...toStart.map((s) => startOne(s.id, s.provider, s.model, s.transport, seatInstructions(s, scenario), resume?.sessions?.[s.id])),
       startOne("moderator", moderatorChoice.provider, moderatorChoice.model, panel.transport),
     ]);
     const failedStarts: { seat: Seat; error: string }[] = [];
@@ -844,10 +842,6 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
       const r = started[i]!;
       if (r.status === "fulfilled") {
         agents.set(s.id, r.value);
-        if (r.value instanceof ApiAgent) {
-          s.transport = "api";
-          s.model = r.value.model;
-        }
         emit({ type: "agent_started", seat: s.id, ok: true });
         noteModel(s.id, r.value);
         if (r.value.resumed) continued.add(s.id);
@@ -932,7 +926,7 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
       const skillSet = await loadSkills();
       emit({ type: "round_start", round: 0 });
       const r0 = await Promise.all(
-        alive().map(async (s) => [s, await askPosition(s, 0, () => openingPrompt({ question: opts.question, role: s.role, seat: { label: s.label, roleTitle: s.role.title }, materials: opts.materials, language: panel.language, scenario, stance: s.stance, readsViaShell: PROVIDERS[s.provider].sandboxedShell === true, depth: turnDepth, researched: researched.has(s.id), ownDossier: researchedApart.has(s.id) ? dossiers.find((d) => d.seat === s.id)?.text : undefined, skills: skillsFor(skillSet, { phase: "opening", provider: s.provider, role: s.role, depth: turnDepth, researched: researched.has(s.id) }) }))] as const),
+        alive().map(async (s) => [s, await askPosition(s, 0, () => openingPrompt({ question: opts.question, role: s.role, seat: { label: s.label, roleTitle: s.role.title }, materials: opts.materials, language: panel.language, scenario, stance: s.stance, depth: turnDepth, researched: researched.has(s.id), ownDossier: researchedApart.has(s.id) ? dossiers.find((d) => d.seat === s.id)?.text : undefined, skills: skillsFor(skillSet, { phase: "opening", role: s.role, depth: turnDepth, researched: researched.has(s.id) }) }))] as const),
       );
       for (const [s, p] of r0) if (p) latest.set(s.id, p);
       if (latest.size) rounds.push({ round: 0, positions: Object.fromEntries(latest) });
@@ -962,10 +956,10 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
           const prompt = () => {
             const fresh = needsPreamble.has(s.id);
             const peerDossiers = round === 1 || fresh ? dossiers.filter((d) => d.seat !== s.id).map((d) => dossierView(d, titleForPeers)).filter((d): d is DossierView => !!d) : [];
-            const critique = critiquePrompt({ round, peers, userNote: note, condition: !!condition, language: panel.language, scenario, stance: s.stance, readsViaShell: PROVIDERS[s.provider].sandboxedShell === true, depth: turnDepth, dossiers: peerDossiers, focus });
+            const critique = critiquePrompt({ round, peers, userNote: note, condition: !!condition, language: panel.language, scenario, stance: s.stance, depth: turnDepth, dossiers: peerDossiers, focus });
             needsPreamble.delete(s.id);
             const preamble = fresh
-              ? resumePreamble({ question: opts.question, role: s.role, seat: { label: s.label, roleTitle: s.role.title }, materials: opts.materials, language: panel.language, scenario, stance: s.stance, readsViaShell: PROVIDERS[s.provider].sandboxedShell === true, depth: turnDepth, afterRound: round - 1, own: snapshot.get(s.id)!, ownDossier: dossiers.find((d) => d.seat === s.id)?.text, notes: earlierNotes, branched: !!opts.parent })
+              ? resumePreamble({ question: opts.question, role: s.role, seat: { label: s.label, roleTitle: s.role.title }, materials: opts.materials, language: panel.language, scenario, stance: s.stance, depth: turnDepth, afterRound: round - 1, own: snapshot.get(s.id)!, ownDossier: dossiers.find((d) => d.seat === s.id)?.text, notes: earlierNotes, branched: !!opts.parent })
               : "";
             return preamble + critique;
           };
@@ -1045,8 +1039,8 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
       if (ok || stopMode() === "cancel") break;
       if ((await replaceModerator(reportError ?? "unknown", "cancel", false)) !== "replaced") break;
     }
-    if (!ok && canSummarize && stopMode() !== "cancel" && panel.moderator.fallback) {
-      const fb = await startOne("moderator-fallback", panel.moderator.fallback, undefined, panel.transport).catch((e: unknown) => {
+    if (!ok && canSummarize && stopMode() !== "cancel" && fallback) {
+      const fb = await startOne("moderator-fallback", fallback.provider, fallback.model, panel.transport).catch((e: unknown) => {
         reportError = `fallback moderator failed to start: ${errMsg(e)}`;
         return null;
       });
@@ -1056,7 +1050,7 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
         usedFallback = true;
         moderatorUsedModel = undefined;
         noteModel("moderator", fb);
-        ok = await trySynthesis(fb, panel.moderator.fallback);
+        ok = await trySynthesis(fb, fallback.provider);
       }
     }
     if (ok) reportError = undefined;
@@ -1070,7 +1064,7 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
 
   return {
     seats,
-    moderator: { provider: usedFallback && panel.moderator.fallback ? panel.moderator.fallback : moderatorChoice.provider, model: usedFallback ? undefined : moderatorChoice.model, ...(moderatorUsedModel ? { usedModel: moderatorUsedModel } : {}), usedFallback, ...(moderatorStartError ? { startError: moderatorStartError } : {}) },
+    moderator: { ...(usedFallback && fallback ? { provider: fallback.provider, model: fallback.model } : { provider: moderatorChoice.provider, model: moderatorChoice.model }), ...(moderatorUsedModel ? { usedModel: moderatorUsedModel } : {}), usedFallback, ...(moderatorStartError ? { startError: moderatorStartError } : {}) },
     rounds,
     ...(dossiers.length ? { dossiers } : {}),
     turns,

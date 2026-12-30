@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { host } from "../host";
 import { t, tn, useLang } from "../i18n";
+import { revealLabel } from "../system";
 import { renderMarkdown } from "../markdown";
 import { buildView, chatTitle, formatDate, providerLine, seatColor, seatTitle } from "../model";
 import { href } from "../router";
@@ -240,7 +241,7 @@ export function DossierPage({ id, name: first }: { id: string; name: string }) {
               )}
               {host.revealSession && (
                 <button type="button" class="pill" onClick={() => void host.revealSession!(id, `research/${name}`)}>
-                  {t("Show in Finder")}
+                  {revealLabel()}
                 </button>
               )}
               <button type="button" class="pill" onClick={exportPdf}>

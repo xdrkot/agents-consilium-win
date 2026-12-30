@@ -1,8 +1,9 @@
 {
   "name": "consilium",
-  "version": "0.9.1",
+  "version": "0.9.1-local.1",
   "private": true,
-  "description": "Рольовий консіліум агентів (Claude, Gemini, GPT) на підписках",
+  "description": "Рольовий консиліум агентів Claude, Gemini і GPT на ваших входах, без API-ключів: macOS, Windows, Linux",
+  "homepage": "https://github.com/Nuclominus/consilium-app",
   "type": "module",
   "bin": {
     "consilium": "dist/cli/index.js",
@@ -21,22 +22,19 @@
     "lint": "eslint .",
     "test": "vitest run",
     "check": "npm run typecheck && npm run lint && npm run test",
-    "prepare": "git config core.hooksPath .githooks || true",
     "build:voice": "node scripts/build-voice.mjs",
     "desktop": "npm run build && electron .",
-    "desktop:dist": "npm run build && npm run build:voice && electron-builder --mac --config desktop/electron-builder.cjs --publish never",
+    "desktop:dist": "npm run build && electron-builder --config desktop/electron-builder.cjs --publish never",
     "changelog": "node scripts/changelog.mjs",
-    "release": "node scripts/release.mjs",
-    "desktop:dist:dev": "npm run build && npm run build:voice && electron-builder --mac --config desktop/electron-builder.dev.cjs --publish never"
+    "desktop:dist:dev": "npm run build && electron-builder --config desktop/electron-builder.dev.cjs --publish never"
   },
   "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "0.120.1",
+    "@agentclientprotocol/codex-acp": "2.18.0",
     "@agentclientprotocol/sdk": "^2.15.0",
-    "@anthropic-ai/sdk": "^1.20.0",
-    "@google/genai": "^3.9.0",
     "commander": "^15.1.0",
     "electron-updater": "^6.8.11",
     "execa": "^10.2.1",
-    "openai": "^7.73.0",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
@@ -58,6 +56,27 @@
     "vite": "^8.4.1",
     "vitest": "^5.1.2"
   },
+  "overrides": {
+    "app-builder-lib": {
+      "tar": "^8.1.10",
+      "semver": "^7.8.6",
+      "minimatch": "^11.0.10",
+      "@electron/asar": "^4.3.2",
+      "@electron/universal": "^3.0.6",
+      "filelist": {
+        "minimatch": "^5.1.9"
+      }
+    },
+    "electron-winstaller": {
+      "@electron/asar": "^4.3.2"
+    },
+    "rimraf": {
+      "glob": "^14.0.9"
+    },
+    "electron-updater": {
+      "semver": "^7.8.6"
+    }
+  },
   "main": "desktop/main.mjs",
   "author": "Roman Kosko",
   "license": "MIT",
@@ -68,32 +87,23 @@
       "output": "release",
       "buildResources": "desktop/build"
     },
-    "publish": [
-      {
-        "provider": "github",
-        "owner": "Nuclominus",
-        "repo": "consilium-app",
-        "releaseType": "release"
-      }
-    ],
     "files": [
       "dist/**",
       "!**/*.map",
       "!dist/{cli,eval}/blind.js",
       "!**/*.{ts,mts,cts,tsbuildinfo}",
-      "!node_modules/@google/genai/dist/{web,vertex_internal,tokenizer}/**",
-      "!node_modules/@google/genai/dist/index.*",
-      "!node_modules/@google/genai/dist/node/index.cjs",
-      "!node_modules/web-streams-polyfill/{dist/polyfill*,dist/ponyfill.{js,mjs,es6.*,es2018.mjs}}",
+      "!node_modules/@openai/**",
+      "!node_modules/@anthropic-ai/claude-agent-sdk-*/**",
+      "!node_modules/@anthropic-ai/claude-agent-sdk/{browser-sdk.js,testing.mjs,manifest*.json}",
       "desktop/main.mjs",
       "desktop/preload.cjs",
       "desktop/login-shell.mjs",
+      "desktop/terminal.mjs",
       "desktop/updater.mjs",
       "desktop/view-settings.mjs",
       "desktop/voice.mjs",
       "desktop/popup-menu.mjs",
       "presets/**",
-      "bin/**",
       "package.json"
     ],
     "afterPack": "./desktop/check-package.mjs",
@@ -101,19 +111,6 @@
       "en",
       "en_GB",
       "uk"
-    ],
-    "extraResources": [
-      {
-        "from": "native/bin",
-        "to": "voice"
-      },
-      {
-        "from": "desktop/lproj",
-        "to": "."
-      }
-    ],
-    "asarUnpack": [
-      "bin/**"
     ],
     "mac": {
       "target": [
@@ -137,7 +134,17 @@
       "gatekeeperAssess": false,
       "extendInfo": {
         "NSMicrophoneUsageDescription": "The microphone is used to dictate text. Speech is recognized on this Mac; the recording is neither sent anywhere nor saved."
-      }
+      },
+      "extraResources": [
+        {
+          "from": "native/bin",
+          "to": "voice"
+        },
+        {
+          "from": "desktop/lproj",
+          "to": "."
+        }
+      ]
     },
     "dmg": {
       "title": "Consilium"
@@ -149,27 +156,32 @@
           "consilium"
         ]
       }
-    ]
-  },
-  "overrides": {
-    "app-builder-lib": {
-      "tar": "^8.1.10",
-      "semver": "^7.8.6",
-      "minimatch": "^11.0.10",
-      "@electron/asar": "^4.3.2",
-      "@electron/universal": "^3.0.6",
-      "filelist": {
-        "minimatch": "^5.1.9"
-      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "desktop/build/icon.png"
     },
-    "electron-winstaller": {
-      "@electron/asar": "^4.3.2"
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true
     },
-    "rimraf": {
-      "glob": "^14.0.9"
-    },
-    "electron-updater": {
-      "semver": "^7.8.6"
+    "linux": {
+      "target": [
+        "deb",
+        "tar.gz"
+      ],
+      "icon": "desktop/build/icon.png",
+      "category": "Office",
+      "maintainer": "Consilium <consilium@localhost>",
+      "synopsis": "A consilium of Claude agents on your subscription"
     }
   }
 }

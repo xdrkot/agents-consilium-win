@@ -1,25 +1,21 @@
 import { useEffect, useState } from "preact/hooks";
-import { type Forecast, forecastLaunch, forecastTime, type LaunchPlan, type PastRun, type ProviderForecast, replacementFor, type TimeForecast } from "../../src/usage/forecast";
+import { type Forecast, forecastLaunch, forecastTime, type LaunchPlan, type PastRun, type ProviderForecast, type TimeForecast } from "../../src/usage/forecast";
 import { api } from "./api";
 import { locale, t, tn } from "./i18n";
 import { PROVIDER_NAMES } from "./model";
 import { clock, whenLabel } from "./schedule";
 import type { Depth, Usage } from "./types";
 import type { LineupSeat } from "./lineup";
-import { PROVIDERS } from "./views/PanelEditor";
 import { DEPTHS } from "./views/sessionOptions";
 
 export interface ForecastHistory {
   runs: PastRun[];
-  apiKey: string[];
 }
 
 export interface LaunchForecast {
   now: Forecast;
   /** The same launch at every depth; empty with Deep Research, which turns the depth off. */
   depths: { id: Depth; label: string; forecast: Forecast }[];
-  /** Who can take over the seats of a provider that falls short. */
-  replacement: (provider: string) => string | null;
 }
 
 /** How long past runs took; null until it is read, and for good when it cannot be. */
@@ -84,11 +80,10 @@ export function launchTime(runs: PastRun[] | null, a: LaunchChoice): { range: st
 export function launchForecast(history: ForecastHistory, usage: Usage | null, a: LaunchChoice): LaunchForecast | null {
   try {
     const plan = planOf(a);
-    const predict = (p: LaunchPlan) => forecastLaunch(p, history.runs, usage?.rateLimits ?? [], history.apiKey);
+    const predict = (p: LaunchPlan) => forecastLaunch(p, history.runs, usage?.rateLimits ?? []);
     return {
       now: predict(plan),
       depths: a.research.length ? [] : DEPTHS.map((d) => ({ ...d, forecast: predict({ ...plan, depth: d.id }) })),
-      replacement: (provider) => replacementFor(provider, plan, PROVIDERS, predict),
     };
   } catch {
     return null;
@@ -117,15 +112,14 @@ export function basisLabel(f: TimeForecast): string {
 /** Under a depth's time: whether every limit is enough, as far as it is known. */
 export function verdict(f: Forecast): { text: string; short: boolean } {
   if (f.providers.some((p) => p.short)) return { text: t("{names} short", { names: shortNames(f) }), short: true };
-  if (f.providers.every((p) => p.limit === "apiKey" || p.cost !== undefined)) return { text: t("enough for everyone"), short: false };
-  return { text: f.providers.some((p) => p.limit === "unknown") ? t("not all limits are known") : t("the use is not known yet"), short: false };
+  if (f.providers.every((p) => p.cost !== undefined)) return { text: t("the limit is enough"), short: false };
+  return { text: f.providers.some((p) => p.limit === "unknown") ? t("remaining limit unknown") : t("the use is not known yet"), short: false };
 }
 
 const percent = (n: number) => Math.round(n);
 
 /** Rounded so that the figures never contradict the verdict. */
 export function useLabel(p: ProviderForecast): string {
-  if (p.limit === "apiKey") return t("API key, no subscription limit");
   if (p.limit === "unknown") return t("remaining limit unknown");
   const now = percent(p.percent!);
   if (p.percent! >= 100) return t("the limit is used up");

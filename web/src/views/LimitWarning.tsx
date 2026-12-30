@@ -2,14 +2,16 @@ import { locale, t } from "../i18n";
 import type { HotLimit } from "../limits";
 import { PROVIDER_NAMES } from "../model";
 
-/** Asks before Deep Research when a 5-hour subscription limit is already more than half spent. */
+/** Asks before Deep Research when a limit is already more than half spent. */
 export function LimitWarning({ hot, onStart, onWithout, onCancel }: { hot: HotLimit[]; onStart: () => void; onWithout: () => void; onCancel: () => void }) {
-  const when = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }) : null);
+  const DAY = 86_400_000;
+  // A free plan's limit resets in days, so the hour alone would mislead.
+  const when = (iso?: string) => (iso ? new Date(iso).toLocaleString(locale(), Date.parse(iso) - Date.now() > DAY ? { day: "numeric", month: "short" } : { hour: "2-digit", minute: "2-digit" }) : null);
   return (
     <div class="limit-warn" role="alertdialog" aria-label={t("Deep Research and limits")}>
       <div class="limit-warn-text">
         <strong>{t("Deep Research will use the limits fast")}</strong>
-        <span>{t("More than half of the 5-hour limit is already spent:")}</span>
+        <span>{t("More than half of the limit is already spent:")}</span>
         <ul>
           {hot.map((h) => (
             <li key={h.provider}>

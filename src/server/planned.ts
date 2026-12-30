@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { cp, readdir, rename, rm } from "node:fs/promises";
+import { constants } from "node:fs";
+import { copyFile, cp, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import type { z } from "zod";
 import { readJsonFile, writeFileAtomic } from "../storage/json-file.js";
@@ -150,12 +151,18 @@ export class PlannedLaunches {
     return writeFileAtomic(this.file(p.id), JSON.stringify(p, null, 2));
   }
 
-  /** Only one caller, in any process, can rename the file: the launch starts once or is cancelled. */
-  private claim(id: string): Promise<boolean> {
-    return rename(this.file(id), this.claimed(id)).then(
-      () => true,
-      () => false,
-    );
+  /**
+   * Only one caller, in any process, can create the claimed copy: the launch starts once or is
+   * cancelled. Not a rename: on Windows two renames of one file at the same time both succeed.
+   */
+  private async claim(id: string): Promise<boolean> {
+    try {
+      await copyFile(this.file(id), this.claimed(id), constants.COPYFILE_EXCL);
+    } catch {
+      return false;
+    }
+    await rm(this.file(id), { force: true });
+    return true;
   }
 
   private async drop(id: string): Promise<void> {

@@ -71,21 +71,6 @@ spctl -a -vv "release-dev/mac-arm64/Consilium Dev.app"
 
 `spctl` should print `accepted` and `source=Notarized Developer ID`.
 
-## CI (release.yml)
-
-Export the Developer ID certificate with its private key from Keychain Access as a `.p12`,
-then add repository secrets:
-
-- `CSC_LINK`: `base64 -i DeveloperID.p12 | pbcopy`, pasted as the value
-- `CSC_KEY_PASSWORD`: the `.p12` password
-- `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`: as above
-
-`scripts/set-signing-secrets.sh DeveloperID.p12` sets `CSC_LINK`, `CSC_KEY_PASSWORD` and
-`APPLE_APP_SPECIFIC_PASSWORD`, asking for the two passwords in the terminal.
-
-With `CSC_LINK` unset the workflow builds unsigned, exactly as before. With all five set, the
-release is signed and notarized, and its notes drop the right-click → Open hint.
-
 ## Troubleshooting
 
 - **"This operation can only be performed by the Account Holder."** Xcode is not treating you
@@ -97,50 +82,3 @@ release is signed and notarized, and its notes drop the right-click → Open hin
   certificate is missing or expired; install the ones from step 2.
 - **The app crashes at start after signing.** An entitlement is missing; compare
   `codesign -d --entitlements - <app>` with `desktop/entitlements.mac.plist`.
-
-## Releasing
-
-One command does the whole release:
-
-```bash
-npm run release -- minor
-```
-
-Instead of `minor` use `patch`, `major` or an exact version such as `0.7.0`. The command:
-
-1. raises the version on a `release/<version>` branch, writes the release notes to
-   `changelog/<version>.md` and opens a pull request;
-2. shows the notes and waits. `y` merges and publishes, `e` opens the notes in your editor
-   (`$VISUAL` or `$EDITOR`, otherwise nano), `r` writes them again, anything else stops. You can also
-   edit the file in the pull request on GitHub: the command shows the new text before it merges;
-3. after `y`, waits for a green CI check, merges the pull request and pushes the tag
-   `v<version>`. release.yml then builds, signs, notarizes and publishes the app.
-
-Nothing is merged or published before `y`. If you stop, run the same command to continue with
-the same notes. If the pull request is already merged but there is no tag, `npm run release`
-without a version publishes it after one more question. The command works in a temporary
-folder, so your current branch and unsaved changes do not matter. It needs the GitHub CLI
-(`gh`) and the Claude CLI, both signed in.
-
-The notes become the release page as is, with the install steps below them. They come from the
-commits since the previous tag, which the Claude CLI on this computer rewrites for users in
-Ukrainian and English. In each language they are split into ✨ New features, 🚀 Improvements and
-🐛 Fixes; a section with nothing in it is left out. `npm run changelog` does only this
-step. For a version that is already tagged, run `npm run changelog -- 0.6.2`; `--force` replaces an
-existing file.
-
-With the repository variable `PUBLISH_SOURCE=true` (Settings → Secrets and variables →
-Actions → Variables) the workflow also pushes the source code to `Nuclominus/consilium-app`
-as one commit per release, made with `git archive`. Paths marked `export-ignore` in
-`.gitattributes` (workflows, git hooks, `CLAUDE.md`) stay out. Signing secrets never leave
-this repository. `RELEASES_TOKEN` needs Contents read/write on `consilium-app`.
-
-## App updates
-
-The release build updates itself with electron-updater (`desktop/updater.mjs`). The `publish`
-section of the build config points it at the latest release of `Nuclominus/consilium-app`;
-`npm run desktop:dist` builds with `--publish never`, so electron-builder only writes
-`latest-mac.yml` and the `.zip.blockmap`, and release.yml uploads them next to the `.zip`.
-Keep the `.zip` and `latest-mac.yml` names as electron-builder wrote them: the yml names the zip.
-macOS installs an update only if it is signed with the same Developer ID as the running app,
-so every public release must be signed. The dev build has no `publish` and never checks.

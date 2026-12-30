@@ -2,11 +2,11 @@ import { chmod, link, mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { ConnectionStore } from "../src/agents/connections.js";
 import { SpaceStore } from "../src/project/spaces.js";
 import { SessionManager } from "../src/server/sessions.js";
 import { saveSession, type SessionRecord } from "../src/session/store.js";
 import { readSettings, writeSettings } from "../src/setup/setup.js";
+import { updateJsonFile, writeFileAtomic } from "../src/storage/json-file.js";
 import { appendTurn, summarizeLedger } from "../src/usage/ledger.js";
 import { fakeFactory } from "./fakes/fake-agent.js";
 
@@ -52,43 +52,50 @@ describe("saved sessions", () => {
   });
 });
 
-describe("connections", () => {
-  const store = (file: string) => new ConnectionStore(file, {}, async () => null);
+describe("a small JSON file", () => {
+  const add = (file: string, key: string, mode?: number) => updateJsonFile(file, (now) => ({ data: { ...now, [key]: 1 }, result: null }), mode);
 
-  it("keeps a copy of a file it cannot read and says so", async () => {
+  it("is copied before a change when it cannot be read", async () => {
     const dir = await tmp();
-    const file = path.join(dir, "connections.json");
-    await writeFile(file, '{"modes": {"claude": "api"}, "keys": {"claude"', { mode: 0o600 });
-    const c = store(file);
-    expect(await c.unreadable()).toBe(file);
-    expect(await c.mode("claude")).toBe("subscription");
-    expect(await kept(dir)).toEqual([]);
-    await c.setMode("gemini", "api");
+    const file = path.join(dir, "settings.json");
+    await writeFile(file, '{"modes": {"a"');
+    await add(file, "b", 0o600);
     const [copy] = await kept(dir);
-    expect(await readFile(path.join(dir, copy!), "utf8")).toContain('"keys": {"claude"');
-    expect((await stat(path.join(dir, copy!))).mode & 0o777).toBe(0o600);
-    expect(await c.unreadable()).toBeNull();
-    expect(await c.mode("gemini")).toBe("api");
+    expect(await readFile(path.join(dir, copy!), "utf8")).toBe('{"modes": {"a"');
+    // Windows has no permission bits: the folder of the user's profile keeps others out.
+    if (process.platform !== "win32") expect((await stat(path.join(dir, copy!))).mode & 0o777).toBe(0o600);
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ b: 1 });
   });
 
-  it("does not overwrite a file it is not allowed to read", async () => {
-    const file = path.join(await tmp(), "connections.json");
-    await writeFile(file, '{"modes":{"claude":"api"}}');
+  it.skipIf(process.platform === "win32")("is left alone when it is not allowed to be read", async () => {
+    const file = path.join(await tmp(), "settings.json");
+    await writeFile(file, '{"a":1}');
     await chmod(file, 0);
-    await expect(store(file).setMode("gemini", "api")).rejects.toThrow();
+    await expect(add(file, "b")).rejects.toThrow();
     await chmod(file, 0o600);
-    expect(await readFile(file, "utf8")).toBe('{"modes":{"claude":"api"}}');
+    expect(await readFile(file, "utf8")).toBe('{"a":1}');
   });
 
-  it("treats a missing file as no connections", async () => {
-    expect(await store(path.join(await tmp(), "connections.json")).unreadable()).toBeNull();
+  it("keeps every one of several changes made at once", async () => {
+    const file = path.join(await tmp(), "settings.json");
+    await Promise.all(["a", "b", "c", "d"].map((k) => add(file, k)));
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ a: 1, b: 1, c: 1, d: 1 });
   });
 
-  it("keeps the changes of several providers made at once", async () => {
-    const c = store(path.join(await tmp(), "connections.json"));
-    await Promise.all([c.setMode("claude", "api"), c.setMode("gemini", "api"), c.setMode("gpt", "api"), c.saveKey("claude", "sk-1111")]);
-    expect(await Promise.all([c.mode("claude"), c.mode("gemini"), c.mode("gpt")])).toEqual(["api", "api", "api"]);
-    expect((await c.key("claude"))?.key).toBe("sk-1111");
+  it("is replaced while somebody else keeps reading it", async () => {
+    const file = path.join(await tmp(), "busy.json");
+    await writeFileAtomic(file, "0");
+    let reading = true;
+    const readers = Array.from({ length: 4 }, async () => {
+      while (reading) {
+        await readFile(file, "utf8").catch(() => {});
+        await new Promise((r) => setTimeout(r, 2));
+      }
+    });
+    for (let i = 1; i <= 60; i++) await writeFileAtomic(file, String(i));
+    reading = false;
+    await Promise.all(readers);
+    expect(await readFile(file, "utf8")).toBe("60");
   });
 });
 

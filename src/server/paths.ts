@@ -11,12 +11,25 @@ export function defaultWebDir(): string {
   return path.resolve(here, "../../dist/web");
 }
 
+export interface BridgeCommand {
+  command: string;
+  args: string[];
+  env?: Record<string, string>;
+}
+
 /**
- * The script MCP clients run: bin/consilium-mcp, unpacked next to app.asar inside the app
- * bundle (an MCP client cannot run a file inside the archive), or the repo's own.
+ * How an MCP client starts the bridge: this same Node (or the app's own Electron in Node mode, so
+ * no Node install is needed) with the compiled entry. No shell script, so it is the same on every
+ * system. The variables that send a dev build's bridge to the dev build go along.
  */
-export function mcpBridgePath(): string {
+export function mcpBridge(env: NodeJS.ProcessEnv = process.env): BridgeCommand {
   const here = path.dirname(fileURLToPath(import.meta.url));
-  const file = path.resolve(here, "../../bin/consilium-mcp");
-  return file.replace(`${path.sep}app.asar${path.sep}`, `${path.sep}app.asar.unpacked${path.sep}`);
+  // dist/server → dist/mcp; src/server → dist/mcp
+  const entry = [path.resolve(here, "../mcp/main.js"), path.resolve(here, "../../dist/mcp/main.js")].find((f) => existsSync(f)) ?? path.resolve(here, "../../dist/mcp/main.js");
+  const vars: Record<string, string> = {
+    ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
+    ...(env.CONSILIUM_CONFIG_DIR ? { CONSILIUM_CONFIG_DIR: env.CONSILIUM_CONFIG_DIR } : {}),
+    ...(env.CONSILIUM_AGENT_API ? { CONSILIUM_AGENT_API: env.CONSILIUM_AGENT_API } : {}),
+  };
+  return { command: process.execPath, args: [entry], ...(Object.keys(vars).length ? { env: vars } : {}) };
 }

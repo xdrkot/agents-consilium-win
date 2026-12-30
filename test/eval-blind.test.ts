@@ -3,7 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { BUILTIN_DIR, loadPanel } from "../src/config/load.js";
-import { blindCopy, blindJudgePrompt, blindSummary, collectOpenings, exportPairs, judgesFor, judgeVersions, OpenSetSchema, runVersion, signTest, summarize, type Judgement } from "../src/eval/blind.js";
+import { blindCopy, blindJudgePrompt, blindSummary, collectOpenings, exportPairs, judgeVersions, OpenSetSchema, runVersion, signTest, summarize, type Judgement } from "../src/eval/blind.js";
+import { judgeModels } from "../src/agents/providers.js";
 import type { ConsiliumResult } from "../src/orchestrator/orchestrator.js";
 import { defaultScript, fakeFactory, position, type Script } from "./fakes/fake-agent.js";
 
@@ -110,7 +111,7 @@ describe("blind comparison", () => {
     const t = await compared();
     const f = fakeFactory({ judge: fairJudge });
     await judgeVersions({ dir: t.dir, createAgent: f.factory, versions: ["before", "after"], random: () => 0.9 });
-    expect(f.requests.map((r) => r.provider)).toEqual(["gpt", "gpt", "gemini", "gemini", "gpt", "gpt", "gemini", "gemini"]);
+    expect(f.requests.map((r) => r.model)).toEqual(["opus", "opus", "sonnet", "sonnet", "opus", "opus", "sonnet", "sonnet"]);
     expect(f.requests.every((r) => !r.workdir.startsWith(t.dir))).toBe(true);
     const s = await blindSummary(t.dir, ["before", "after"]);
     expect(s.wins).toEqual({ before: 0, after: 4, tie: 0 });
@@ -208,16 +209,17 @@ describe("blind comparison", () => {
     expect(JSON.parse(await readFile(path.join(out, "answers.json"), "utf8"))).toEqual({ two: "" });
   });
 
-  it("picks judges from other companies than the moderator's", () => {
-    expect(judgesFor("claude")).toEqual(["gpt", "gemini"]);
-    expect(judgesFor("gemini")).toEqual(["gpt", "claude"]);
+  it("picks judges on other models than the author's, whatever form its name has", () => {
+    expect(judgeModels("claude-opus-5-6")).toEqual(["sonnet", "haiku"]);
+    expect(judgeModels("sonnet")).toEqual(["opus", "haiku"]);
+    expect(judgeModels(undefined)).toEqual(["opus", "sonnet"]);
   });
 
   it("computes the sign test and leaves an unfinished pair undecided", () => {
     expect(signTest(8, 0)).toBeCloseTo(0.0078, 4);
     expect(signTest(6, 2)).toBeCloseTo(0.289, 3);
     expect(signTest(4, 4)).toBe(1);
-    const j: Judgement = { question: "q", judge: "gpt", order: ["a", "b"], better: "1", words: [10, 20], report_1: scores(3), report_2: scores(3), problems_1: [], problems_2: [], reason: "" };
+    const j: Judgement = { question: "q", judge: "opus", order: ["a", "b"], better: "1", words: [10, 20], report_1: scores(3), report_2: scores(3), problems_1: [], problems_2: [], reason: "" };
     expect(summarize(["a", "b"], [j])).toMatchObject({ wins: { a: 0, b: 0, tie: 1 }, longerWon: 0 });
   });
 });

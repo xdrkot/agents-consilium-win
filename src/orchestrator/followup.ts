@@ -1,9 +1,8 @@
 import type { AgentEvent, AgentTurnResult, TurnTokens } from "../agents/acp-agent.js";
 import type { ConsiliumAgent } from "../agents/agent.js";
 import type { AgentFactory } from "../agents/factory.js";
-import { PROVIDERS } from "../agents/providers.js";
 import type { Panel, Scenario } from "../config/schema.js";
-import { attachmentsFor } from "../materials/attachments.js";
+import { allAttachments } from "../materials/attachments.js";
 import type { Material } from "../materials/materials.js";
 import { followUpPrompt, moderatorFollowUpPreamble, participantFollowUpPreamble, type PeerPosition } from "../prompts/builder.js";
 import { parsePosition, stripJsonBlock } from "../prompts/position.js";
@@ -87,7 +86,7 @@ export async function askSeat(opts: {
       name: opts.seat,
       provider: seat ? seat.provider : result.moderator.provider,
       model: seat ? seat.model : result.moderator.model,
-      transport: seat && seat.transport !== "api" ? seat.transport : seat ? "acp" : panel.transport,
+      transport: seat ? seat.transport : panel.transport,
       workdir: opts.workdir,
       ...(seat ? { instructions: seatInstructions(seat, scenario) } : {}),
       ...(resumeSessionId ? { resumeSessionId } : {}),
@@ -109,7 +108,7 @@ export async function askSeat(opts: {
       seat: seat ? { label: seat.label, roleTitle: seat.role.title } : MODERATOR,
       ...(result.report && !knowsReport ? { report: result.report } : {}),
     });
-    const attachments = seat && !agent.resumed ? attachmentsFor(opts.materials, opts.workdir) : [];
+    const attachments = seat && !agent.resumed ? allAttachments(opts.materials, opts.workdir) : [];
     return agent.send(agent.resumed ? prompt : preamble() + prompt, { timeoutMs, ...(attachments.length ? { attachments } : {}), ...(opts.onEvent ? { onEvent: opts.onEvent } : {}) });
   };
 
@@ -145,7 +144,6 @@ export async function askSeat(opts: {
       language: panel.language,
       scenario,
       stance: seat.stance,
-      readsViaShell: PROVIDERS[seat.provider].sandboxedShell === true,
       own,
       peers: result.seats.filter((s) => s.id !== seat.id && latest.has(s.id)).map((s) => ({ ...latest.get(s.id)!, roleTitle: peerTitle(s, panel, scenario) })),
       ownDossier: result.dossiers?.find((d) => d.seat === seat.id)?.text,

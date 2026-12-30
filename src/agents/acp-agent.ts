@@ -63,7 +63,7 @@ export interface TurnTokens {
 
 /**
  * Reads the tokens of a prompt response defensively; null when the agent sent none.
- * `usage` covers the agent's main loop. Claude and Codex also send `_meta.quota.model_usage`,
+ * `usage` covers the agent's main loop. Claude also sends `_meta.quota.model_usage`,
  * which adds background calls and subagents (Deep Research) per model: summed when present.
  */
 export function turnTokens(response: unknown): TurnTokens | null {
@@ -130,7 +130,7 @@ export interface AcpAgentOptions {
   /** Agent-specific `_meta` for `session/new` (e.g. claude-agent-acp SDK options). */
   sessionMeta?: Record<string, unknown>;
   /**
-   * Session mode the agent must report after `session/new` (e.g. a locked-down Codex
+   * Session mode the agent must report after `session/new` (e.g. a locked-down
    * permission profile). If it reports another mode, `start()` fails instead of running
    * with weaker restrictions.
    */
@@ -142,6 +142,8 @@ export interface AcpAgentOptions {
   model?: string;
   /** The model was already given at launch (Claude `_meta`): a name the selector does not list is not an error. */
   modelSetAtLaunch?: boolean;
+  /** The agent has no file tools: text materials go with the prompt that brings the attachments. */
+  materialsInPrompt?: boolean;
   /** The agent reads an embedded PDF blob as a document (claude-agent-acp); others get PDFs as paths only. */
   pdfBlocks?: boolean;
   /**
@@ -319,7 +321,7 @@ export class AcpAgent implements ConsiliumAgent {
 
   private async applyModel(model: string, timeoutMs: number): Promise<void> {
     const choices = this.models;
-    if (!choices) return; // No ACP model selector: the provider applies the model at launch (Claude _meta, Codex config).
+    if (!choices) return; // No ACP model selector: the provider applies the model at launch (Claude _meta).
     if (choices.current === model) return;
     if (!choices.models.some((m) => m.id === model)) {
       if (this.opts.modelSetAtLaunch) return;
@@ -429,7 +431,7 @@ export class AcpAgent implements ConsiliumAgent {
   private async attachments(list: Attachment[] | undefined): ReturnType<typeof attachmentBlocks> {
     if (!list?.length) return { blocks: [], attached: [] };
     const caps = this.initializeResponse?.agentCapabilities?.promptCapabilities;
-    return attachmentBlocks(list, { image: caps?.image === true, embeddedContext: caps?.embeddedContext === true, pdf: this.opts.pdfBlocks === true });
+    return attachmentBlocks(list, { image: caps?.image === true, embeddedContext: caps?.embeddedContext === true, pdf: this.opts.pdfBlocks === true, text: this.opts.materialsInPrompt === true });
   }
 
   async close(): Promise<void> {
@@ -503,6 +505,7 @@ export class AcpAgent implements ConsiliumAgent {
       cwd: this.opts.workdir,
       env,
       stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
     });
     this.child = child;
     child.once("close", () => (this.childClosed = true));

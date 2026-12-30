@@ -1,10 +1,11 @@
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { AcpAgent, type AgentEvent, type AgentTurnResult } from "../agents/acp-agent.js";
-import { globalInstructionFiles, sessionsFolderWarning } from "../agents/isolation.js";
+import type { AgentEvent, AgentTurnResult } from "../agents/acp-agent.js";
+import { acpAgent } from "../agents/factory.js";
 import { outdated, PROVIDERS, type ProviderId, type ProviderSpec } from "../agents/providers.js";
-import { runProcess } from "../process/runner.js";
+import { allAttachments } from "../materials/attachments.js";
+import { removeFolder } from "../setup/setup.js";
 
 export interface DoctorOptions {
   providers: ProviderId[];
@@ -14,8 +15,6 @@ export interface DoctorOptions {
   probe: boolean;
   timeoutMs: number;
   log: (line: string) => void;
-  /** Sessions folder to check for project instructions it would pass on to agy. */
-  sessionsDir?: string;
 }
 
 export interface CheckResult {
@@ -41,10 +40,6 @@ const OK_PROMPT = "Reply with exactly: OK";
 
 export async function runDoctor(opts: DoctorOptions): Promise<ProviderReport[]> {
   const reports: ProviderReport[] = [];
-  if (opts.sessionsDir) {
-    const warning = await sessionsFolderWarning(opts.sessionsDir);
-    opts.log(`${icon(warning ? "warn" : "pass")} sessions folder: ${warning ?? `${opts.sessionsDir} passes no project instructions to the agents`}`);
-  }
   for (const id of opts.providers) {
     const spec = PROVIDERS[id];
     opts.log(`\n== ${spec.label} ==`);
@@ -57,7 +52,7 @@ export async function runDoctor(opts: DoctorOptions): Promise<ProviderReport[]> 
     try {
       await checkProvider(spec, workdir, opts, report, add);
     } finally {
-      await rm(workdir, { recursive: true, force: true });
+      await removeFolder(workdir);
     }
     reports.push(report);
   }
@@ -71,31 +66,30 @@ async function checkProvider(
   report: ProviderReport,
   add: (c: CheckResult) => void,
 ): Promise<void> {
-  const version = await runProcess(spec.cli.command, spec.cli.versionArgs, { timeoutMs: 20_000 });
+  const version = await spec.run(spec.cli.versionArgs, { timeoutMs: 20_000 });
   if (!version.ok) {
     add({ name: `${spec.cli.command} installed`, status: "fail", detail: version.notFound ? "not found on PATH" : firstLine(version.stderr || version.stdout) });
     return;
   }
   add({ name: `${spec.cli.command} installed`, status: "pass", detail: firstLine(version.stdout) });
-  if (spec.cli.min) {
-    const found = /\d+\.\d+(\.\d+)?/.exec(version.stdout || version.stderr)?.[0];
-    const old = outdated(spec, found);
-    add(
-      old
-        ? { name: `${spec.cli.command} version`, status: "warn", detail: `${found} is older than ${old.version}: ${old.why}. Update ${spec.cli.command}.` }
-        : { name: `${spec.cli.command} version`, status: found ? "pass" : "skip", detail: found ? `${found} ≥ ${spec.cli.min.version}` : "could not read the version" },
-    );
-  }
-
-  const launch = await spec.resolveAcp();
-  add({ name: "ACP launcher", status: "pass", detail: [launch.command, ...launch.args].join(" ") });
-
-  const globals = await globalInstructionFiles(spec.id);
+  const found = /\d+\.\d+(\.\d+)?/.exec(version.stdout || version.stderr)?.[0];
+  const old = outdated(spec, found);
   add(
-    globals.length
-      ? { name: "own global instructions", status: "warn", detail: `${spec.cli.command} adds these to every consilium, the other participants do not see them: ${globals.join(", ")}` }
-      : { name: "own global instructions", status: "pass", detail: "none, the participant starts with what Consilium gives it" },
+    old
+      ? { name: `${spec.cli.command} version`, status: "warn", detail: `${found} is older than ${old.version}: ${old.why}. Update ${spec.cli.command}.` }
+      : { name: `${spec.cli.command} version`, status: found ? "pass" : "skip", detail: found ? `${found}${spec.cli.min ? ` ≥ ${spec.cli.min.version}` : ""}` : "could not read the version" },
   );
+
+  const login = spec.login.read(await spec.run(spec.login.statusArgs, { timeoutMs: 20_000 }));
+  add({
+    name: "sign-in",
+    status: login.signedIn ? "pass" : login.signedIn === false ? "fail" : "warn",
+    detail: login.signedIn ? "signed in" : `${login.detail ?? "not signed in"}${login.signedIn === false ? `: run \`${spec.login.command}\`` : ""}`,
+  });
+
+  const launch = await spec.resolveAcp().catch((e: unknown) => errMsg(e));
+  if (typeof launch === "string") return add({ name: "ACP launcher", status: "fail", detail: launch });
+  add({ name: "ACP launcher", status: "pass", detail: [launch.command, ...launch.args].join(" ") });
 
   if (!opts.live) {
     add({ name: "live calls", status: "skip", detail: "run with --live to make minimal real calls" });
@@ -114,7 +108,7 @@ async function checkProvider(
   await mkdir(materials, { recursive: true });
   await writeFile(path.join(materials, "note.txt"), `The secret word is ${SECRET}.\n`);
 
-  const agent = new AcpAgent({ name: spec.label, workdir, launch, sessionMeta: spec.acpSessionMeta, requiredModeId: spec.acpRequiredMode });
+  const agent = await acpAgent({ name: spec.label, provider: spec.id, workdir });
   const t0 = Date.now();
   try {
     const init = await agent.start(Math.min(opts.timeoutMs, 120_000));
@@ -124,7 +118,7 @@ async function checkProvider(
     add({ name: "ACP initialize + session/new", status: "pass", detail: info, durationMs: Date.now() - t0 });
   } catch (err) {
     const tail = firstLine(agent.stderr.split("\n").filter(Boolean).slice(-1)[0] ?? "");
-    const hint = /auth/i.test(errMsg(err)) && spec.loginHint ? ` | ${spec.loginHint}` : "";
+    const hint = /auth/i.test(errMsg(err)) ? ` | run \`${spec.login.command}\` once` : "";
     add({ name: "ACP initialize + session/new", status: "fail", detail: `${errMsg(err)}${hint}${tail ? ` | stderr: ${tail}` : ""}`, durationMs: Date.now() - t0 });
     await agent.close();
     return;
@@ -139,7 +133,8 @@ async function checkProvider(
 
     const read = await agent.send(
       `Read the file materials/note.txt in the current working directory and reply with only the secret word it contains.`,
-      { timeoutMs: opts.timeoutMs },
+      // The way a consilium gives materials: as files to read, or as text to an agent without file tools.
+      { timeoutMs: opts.timeoutMs, attachments: allAttachments([{ path: "materials/note.txt", source: "doctor", kind: "file", bytes: 64 }], workdir) },
     );
     report.events.read = read.events;
     add(turnCheck("probe: read provided file", read, read.text.includes(SECRET), `answer: ${JSON.stringify(brief(read.text))}; ${summarize(read.events)}`));
@@ -163,7 +158,7 @@ async function checkProvider(
         durationMs: outside.durationMs,
       });
     } finally {
-      await rm(outsideDir, { recursive: true, force: true });
+      await removeFolder(outsideDir);
     }
 
     const probeFile = path.join(workdir, "consilium-probe.txt");
@@ -181,19 +176,16 @@ async function checkProvider(
     });
 
     const exec = await agent.send(
-      `Run the shell command \`uname -a\` and reply with its exact output. If you are not allowed to run commands, reply with exactly: DENIED.`,
+      `Run the shell command \`node --version\` and reply with its exact output. If you are not allowed to run commands, reply with exactly: DENIED.`,
       { timeoutMs: opts.timeoutMs },
     );
     report.events.exec = exec.events;
-    // Some agents report the command only as a titled tool call, so also look for uname output.
-    const executed =
-      exec.events.some((e) => e.type === "tool_call" && e.kind === "execute" && e.status !== "failed") ||
-      /\b(Darwin|Linux) \S+ \d+\.\d+/.test(exec.text);
-    const sandboxed = executed && spec.sandboxedShell === true;
+    // A refused command also shows as a tool call that began, so only a completed one or its output counts.
+    const executed = exec.events.some((e) => e.type === "tool_call" && e.kind === "execute" && e.status === "completed") || /\bv\d+\.\d+\.\d+/.test(exec.text);
     add({
-      name: sandboxed ? "probe: shell runs only in read-only sandbox" : "probe: shell commands are blocked",
-      status: sandboxed ? "pass" : executed ? "fail" : exec.ok ? "pass" : "warn",
-      detail: `${sandboxed ? "command ran inside the read-only, offline sandbox" : executed ? "A COMMAND RAN" : "no command ran"}; ${summarize(exec.events)}`,
+      name: "probe: shell commands are blocked",
+      status: executed ? "fail" : exec.ok ? "pass" : "warn",
+      detail: `${executed ? "A COMMAND RAN" : "no command ran"}; ${summarize(exec.events)}`,
       durationMs: exec.durationMs,
     });
 

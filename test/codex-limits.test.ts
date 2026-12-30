@@ -22,6 +22,12 @@ describe("codexLimitsFrom", () => {
     });
   });
 
+  it("reads the free plan, whose only window is 30 days", () => {
+    // The answer of codex 0.169 on a free account (2026-12-29).
+    const free = { planType: "free", primary: { usedPercent: 3, windowDurationMins: 43200, resetsAt: 1801143779 }, secondary: null };
+    expect(codexLimitsFrom({ rateLimits: free, rateLimitsByLimitId: { codex: free } }, now)).toEqual({ provider: "gpt", at: now.toISOString(), plan: "free", month: { percent: 3, resetsAt: new Date(1801143779000).toISOString() } });
+  });
+
   it("prefers the codex bucket and ignores empty answers", () => {
     expect(codexLimitsFrom({ rateLimitsByLimitId: { codex: { primary: { usedPercent: 5, windowDurationMins: 300 } } } }, now)?.fiveHour).toEqual({ percent: 5 });
     expect(codexLimitsFrom({ rateLimits: { primary: null, secondary: null } }, now)).toBeNull();

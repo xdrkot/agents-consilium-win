@@ -11,7 +11,7 @@ export interface SendOptions {
 /** What the orchestrator needs from a participant, whatever the transport. */
 export interface ConsiliumAgent {
   readonly name: string;
-  readonly transport: "acp" | "headless" | "api" | "fake" | "demo";
+  readonly transport: "acp" | "headless" | "fake" | "demo";
   /** The model that answers, as far as the agent has told; undefined while unknown. */
   readonly model?: string;
   /** The agent's own session id, when it has one that another process can resume (ACP). */

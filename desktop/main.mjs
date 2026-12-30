@@ -1,15 +1,16 @@
-// Consilium for macOS: an Electron window around the same local server and web UI.
+// The Consilium desktop app (macOS, Windows, Linux): an Electron window around the same local server and web UI.
 // The server runs inside this process on 127.0.0.1, a random port and a one-time token;
-// the window is the only client. Agents still run as the user's own CLIs and subscriptions.
-/* global process, Buffer, setTimeout */
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, shell } from "electron";
+// the window is the only client. Agents run as the user's own Claude Code on their subscription.
+/* global process, setTimeout */
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, shell } from "electron";
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL, URL } from "node:url";
-import { loginShellEnv } from "./login-shell.mjs";
+import { loginShellPath } from "./login-shell.mjs";
+import { openInTerminal } from "./terminal.mjs";
 import { menuPoint, menuTemplate } from "./popup-menu.mjs";
 import { createUpdater } from "./updater.mjs";
 import { createViewSettings } from "./view-settings.mjs";
@@ -31,13 +32,8 @@ const IS_DEV_BUILD = (() => {
   }
 })();
 const APP_NAME = IS_DEV_BUILD ? "Consilium Dev" : "Consilium";
-// The Keychain item is named after the app ("Consilium Dev Safe Storage"), so the dev build
-// cannot open keys the release build sealed, and the release build could not open its keys.
-// Its sealed keys go to a file of their own; everything else stays shared.
+const IS_MAC = process.platform === "darwin";
 const CONFIG_DIR = process.env.CONSILIUM_CONFIG_DIR ?? path.join(os.homedir(), ".config", "consilium");
-if (IS_DEV_BUILD && !process.env.CONSILIUM_CONNECTIONS) {
-  process.env.CONSILIUM_CONNECTIONS = path.join(CONFIG_DIR, "connections-dev.json");
-}
 if (IS_DEV_BUILD) {
   // The single-instance lock lives in the data folder: a shared one made the dev build quit while the release build ran.
   app.setPath("userData", path.join(app.getPath("appData"), APP_NAME));
@@ -53,7 +49,6 @@ let win = null;
 // The interface language: the page reports it (consilium:lang) and the menu, dialogs and notifications follow.
 // English source strings; Ukrainian lines below. Kept in a file so a background start speaks it too.
 const UK = {
-  "Keychain is unavailable: the key could not be encrypted or read": "Keychain недоступний: ключ не вдалося зашифрувати чи прочитати",
   Quit: "Вийти",
   "Keep working in the background": "Працювати у фоні",
   Cancel: "Скасувати",
@@ -83,7 +78,7 @@ const UK = {
   "A planned consilium could not start": "Запланований консиліум не запустився",
   File: "Файл",
   "New question": "Нове питання",
-  "Show the sessions folder in Finder": "Показати теку сесій у Finder",
+  "Show the sessions folder": "Показати теку сесій",
   "Settings…": "Налаштування…",
   Settings: "Налаштування",
   "Agent settings…": "Налаштування агентів…",
@@ -127,6 +122,8 @@ let server = null;
 
 if (!app.requestSingleInstanceLock()) app.quit();
 app.setName(APP_NAME);
+// Windows shows notifications only from an app it can name; the same id as in the installer's shortcut.
+if (process.platform === "win32") app.setAppUserModelId(`dev.consilium.desktop${IS_DEV_BUILD ? ".dev" : ""}`);
 
 // consilium://session/<id>[/report|/map] links (from the MCP bridge's answers) open that chat.
 // macOS delivers them by "open-url", possibly before the window exists.
@@ -169,11 +166,10 @@ const load = (rel) => import(pathToFileURL(path.join(root, rel)).href);
 
 // Started now, so the login shell, the server's modules and Electron's own start-up run side by
 // side. The window does not wait for the shell: what starts a CLI does (src/process/environment.ts).
-const connectionsModule = load("dist/agents/connections.js");
-const shellEnv = connectionsModule.then(({ KEY_ENV }) => loginShellEnv(Object.values(KEY_ENV).flat()));
+const shellPath = loginShellPath();
 const serverModules = Promise.all([load("dist/server/server.js"), load("dist/agents/factory.js"), load("dist/setup/setup.js")]);
 // Errors surface where they are awaited; this only keeps Node from reporting them early.
-shellEnv.catch(() => {});
+shellPath.catch(() => {});
 serverModules.catch(() => {});
 
 /** Env first, then the folder chosen in onboarding, then ~/Documents/Consilium. */
@@ -184,43 +180,9 @@ async function initialSessionsDir() {
   return dir;
 }
 
-/**
- * API keys are sealed with Electron safeStorage: on macOS the encryption key lives in the
- * Keychain, so connections.json holds only ciphertext that no other app or user can open.
- *
- * The Keychain is touched only when a key is saved or a saved key is used, never at start:
- * any safeStorage call, isEncryptionAvailable() included, reads the "Consilium Safe Storage"
- * item, and macOS asks for the login password again after every ad-hoc-signed rebuild. People
- * on subscriptions alone should never see that prompt.
- */
-async function useKeychainForApiKeys() {
-  const { connections } = await connectionsModule;
-  if (process.platform !== "darwin" && !safeStorage.isEncryptionAvailable()) return;
-  const ready = () => {
-    if (!safeStorage.isEncryptionAvailable()) throw new Error(tr("Keychain is unavailable: the key could not be encrypted or read"));
-  };
-  connections.setCodec({
-    name: "keychain",
-    encrypt: (plain) => {
-      ready();
-      return safeStorage.encryptString(plain).toString("base64");
-    },
-    decrypt: (sealed) => {
-      ready();
-      return safeStorage.decryptString(Buffer.from(sealed, "base64"));
-    },
-  });
-}
-
 async function startServer() {
-  const [{ connections }, { holdUntilLoaded }] = await Promise.all([connectionsModule, load("dist/process/environment.js")]);
-  holdUntilLoaded(
-    shellEnv.then(({ PATH, keys }) => {
-      process.env.PATH = PATH;
-      connections.setEnv(keys);
-    }),
-  );
-  await useKeychainForApiKeys();
+  const { holdUntilLoaded } = await load("dist/process/environment.js");
+  holdUntilLoaded(shellPath.then((PATH) => void (process.env.PATH = PATH)));
   const [{ createConsiliumServer, defaultWebDir }, { createAgent }] = await serverModules;
   const token = randomBytes(24).toString("base64url");
   // Outside agents (`consilium mcp`) get their own token: it opens only /api/agent/*.
@@ -236,9 +198,9 @@ async function startServer() {
     createAgent,
     webDir: defaultWebDir(),
     token,
-    sessionsDirChangeable: !process.env.CONSILIUM_SESSIONS,
     liveLimits: true,
-    // A session deleted from the sidebar goes to the Trash, so it can be put back from Finder.
+    sessionsDirChangeable: !process.env.CONSILIUM_SESSIONS,
+    // A session deleted from the sidebar goes to the Trash (the Recycle Bin), so it can be put back.
     trash: (dir) => shell.trashItem(dir),
     devTools: IS_DEV_BUILD,
   });
@@ -277,6 +239,9 @@ function windowGround() {
   return theme === "dark" ? BACKGROUND.dark : BACKGROUND.light;
 }
 
+/** Only macOS draws its window buttons over the page; elsewhere the system's own title bar stays. */
+const titleBar = (x, y) => (IS_MAC ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x, y } } : {});
+
 function createWindow(pathname = "/") {
   win = new BrowserWindow({
     width: 1380,
@@ -286,8 +251,7 @@ function createWindow(pathname = "/") {
     show: false,
     title: APP_NAME,
     backgroundColor: windowGround(),
-    titleBarStyle: "hiddenInset",
-    trafficLightPosition: { x: 14, y: 13 },
+    ...titleBar(14, 13),
     webPreferences: {
       preload: path.join(here, "preload.cjs"),
       contextIsolation: true,
@@ -384,8 +348,7 @@ function openDossierWindow(id, name) {
     show: false,
     title: APP_NAME,
     backgroundColor: windowGround(),
-    titleBarStyle: "hiddenInset",
-    trafficLightPosition: { x: 14, y: 13 },
+    ...titleBar(14, 13),
     webPreferences: {
       preload: path.join(here, "preload.cjs"),
       contextIsolation: true,
@@ -426,8 +389,7 @@ function openSettingsWindow(section) {
     fullscreenable: false,
     title: tr("Settings"),
     backgroundColor: windowGround(),
-    titleBarStyle: "hiddenInset",
-    trafficLightPosition: { x: 18, y: 18 },
+    ...titleBar(18, 18),
     webPreferences: {
       preload: path.join(here, "preload.cjs"),
       contextIsolation: true,
@@ -570,12 +532,13 @@ function notifyContextReady(summary, spaceNames) {
 }
 
 /**
- * Updates come only to the packaged release build: the dev build would be replaced by a release,
- * and an unpacked `electron .` has nothing to replace.
+ * Updates come only to a packaged build that names a place to take them from: electron-builder
+ * writes app-update.yml when its config has "publish". This one has none, so that the original
+ * Consilium's releases never replace it.
  */
 let menuUpdate = "";
 const updates = createUpdater({
-  enabled: app.isPackaged && !IS_DEV_BUILD && process.platform === "darwin",
+  enabled: app.isPackaged && !IS_DEV_BUILD && existsSync(path.join(process.resourcesPath, "app-update.yml")),
   tr,
   window: () => win,
   parent: () => BrowserWindow.getFocusedWindow(),
@@ -600,7 +563,7 @@ const updates = createUpdater({
 });
 
 function buildMenu() {
-  const isMac = process.platform === "darwin";
+  const isMac = IS_MAC;
   const update = updates.state();
   /** @type {Electron.MenuItemConstructorOptions[]} */
   const updateItems = updates.enabled
@@ -641,7 +604,7 @@ function buildMenu() {
       submenu: [
         { label: tr("New question"), accelerator: "CmdOrCtrl+N", click: () => goTo("/") },
         { type: "separator" },
-        { label: tr("Show the sessions folder in Finder"), click: () => server && void shell.openPath(server.sessionsDir()) },
+        { label: tr("Show the sessions folder"), click: () => server && void shell.openPath(server.sessionsDir()) },
         ...(isMac ? [] : [{ label: tr("Settings…"), accelerator: "CmdOrCtrl+,", click: () => openSettingsWindow() }]),
         { label: tr("Agent settings…"), click: () => goTo("/welcome") },
         { type: "separator" },
@@ -720,16 +683,21 @@ ipcMain.handle("consilium:update-check", (event) => {
   return true;
 });
 
-/** true, false, "blocked" when System Settings does not allow it, or null: an unpacked `electron .` would register Electron itself. */
+/** How Windows tells a start at login from an ordinary one; macOS says it itself. */
+const AT_LOGIN = "--at-login";
+const loginItem = IS_MAC ? {} : { args: [AT_LOGIN] };
+const openedAtLogin = () => (IS_MAC ? app.getLoginItemSettings().wasOpenedAtLogin : process.argv.includes(AT_LOGIN));
+
+/** true, false, "blocked" when System Settings does not allow it, or null: Linux has no such setting, and an unpacked `electron .` would register Electron itself. */
 function openAtLogin() {
-  if (process.platform !== "darwin" || !app.isPackaged) return null;
-  const s = app.getLoginItemSettings();
+  if (process.platform === "linux" || !app.isPackaged) return null;
+  const s = app.getLoginItemSettings(loginItem);
   return s.status === "requires-approval" ? "blocked" : s.openAtLogin;
 }
 ipcMain.handle("consilium:open-at-login", (event) => (server && event.senderFrame?.url.startsWith(server.origin) ? openAtLogin() : null));
 ipcMain.handle("consilium:set-open-at-login", (event, on) => {
   if (!server || !event.senderFrame?.url.startsWith(server.origin) || openAtLogin() === null) return null;
-  app.setLoginItemSettings({ openAtLogin: on === true });
+  app.setLoginItemSettings({ ...loginItem, openAtLogin: on === true });
   return openAtLogin();
 });
 
@@ -793,7 +761,7 @@ const validSessionId = (id) => typeof id === "string" && SESSION_ID.test(id) && 
 /** A dossier file as the session store names it: research/<seat>.md, nothing else. */
 const DOSSIER_NAME = /^[\p{L}\p{N}_-]+\.md$/u;
 
-// The sidebar's session menu: show the session's folder (transcript, report, materials) in Finder.
+// The sidebar's session menu: show the session's folder (transcript, report, materials) in the file manager.
 // The dossier window passes its own file, research/<name>.md, to show that file instead.
 ipcMain.handle("consilium:reveal", async (event, id, file) => {
   if (!server || !event.senderFrame?.url.startsWith(server.origin) || !validSessionId(id)) return false;
@@ -817,7 +785,7 @@ ipcMain.handle("consilium:dossier", async (event, id, name) => {
   return true;
 });
 
-// The sidebar's space menu: show a space's project folder in Finder. Only folders of known spaces,
+// The sidebar's space menu: show a space's project folder in the file manager. Only folders of known spaces,
 // looked up by id, so the page cannot reveal an arbitrary path.
 ipcMain.handle("consilium:reveal-space", async (event, id) => {
   if (!server || !event.senderFrame?.url.startsWith(server.origin) || typeof id !== "string") return false;
@@ -828,17 +796,14 @@ ipcMain.handle("consilium:reveal-space", async (event, id) => {
   return true;
 });
 
-// Onboarding: open one of its install or sign-in commands in Terminal. Only those exact commands:
-// the page cannot make the app run anything else. A .command file needs no Automation permission.
+// Onboarding: open one of its install or sign-in commands in a terminal. Only those exact commands:
+// the page cannot make the app run anything else.
 ipcMain.handle("consilium:terminal", async (event, command) => {
   if (!server || !event.senderFrame?.url.startsWith(server.origin) || typeof command !== "string") return false;
-  const { SETUP_COMMANDS } = await load("dist/setup/setup.js");
-  const allowed = Object.values(SETUP_COMMANDS).flatMap((c) => [c.install, c.login]);
+  const { setupCommands } = await load("dist/setup/setup.js");
+  const allowed = Object.values(setupCommands()).flatMap((c) => [c.install, c.login]);
   if (!allowed.includes(command)) return false;
-  const file = path.join(app.getPath("temp"), `consilium-${randomBytes(4).toString("hex")}.command`);
-  writeFileSync(file, `#!/bin/zsh -l\nclear\necho "Consilium: ${command.replace(/"/g, "")}"\n${command}\necho\necho "${tr("Done. Go back to Consilium and press “Check again”.")}"\n`);
-  chmodSync(file, 0o700);
-  return (await shell.openPath(file)) === "";
+  return openInTerminal(command, { done: tr("Done. Go back to Consilium and press “Check again”."), temp: app.getPath("temp"), openPath: (file) => shell.openPath(file) });
 });
 
 app.on("second-instance", (_e, argv) => {
@@ -876,8 +841,8 @@ app.whenReady().then(async () => {
   buildMenu();
   const firstLink = pendingLink ?? linkPath(process.argv.find((a) => a.startsWith("consilium://")) ?? "");
   pendingLink = null;
-  // Opened by macOS at login for the schedules: no window until the person asks for one.
-  const quiet = !firstLink && openAtLogin() === true && app.getLoginItemSettings().wasOpenedAtLogin && (await server.scheduled());
+  // Opened by the system at login for the schedules: no window until the person asks for one.
+  const quiet = !firstLink && openAtLogin() === true && openedAtLogin() && (await server.scheduled());
   if (!quiet) createWindow(firstLink ?? "/");
   updates.start();
   app.on("activate", () => {

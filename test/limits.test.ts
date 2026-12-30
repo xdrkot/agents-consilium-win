@@ -15,6 +15,14 @@ describe("hotLimits", () => {
     expect(hotLimits(u, ["claude", "gemini", "claude"])).toEqual([{ provider: "claude", percent: 62, resetsAt: "2026-12-16T18:00:00Z" }]);
   });
 
+  it("takes the only limit a free plan has", () => {
+    const u = usage([
+      { provider: "gemini", at, sevenDay: { percent: 80 } },
+      { provider: "gpt", at, plan: "free", month: { percent: 51 } },
+    ]);
+    expect(hotLimits(u, ["gemini", "gpt"]).map((h) => [h.provider, h.percent])).toEqual([["gemini", 80], ["gpt", 51]]);
+  });
+
   it("ignores the weekly limit and unknown limits", () => {
     const u = usage([{ provider: "claude", at, sevenDay: { percent: 95 } }]);
     expect(hotLimits(u, ["claude", "gemini"])).toEqual([]);

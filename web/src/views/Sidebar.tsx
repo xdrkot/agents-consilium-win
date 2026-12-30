@@ -15,6 +15,7 @@ import { nativeMenus, popup } from "../nativeMenu";
 import { readSetting, saveSetting } from "../viewSettings";
 import { SidebarResizer } from "./SidebarResize";
 import { t, tn } from "../i18n";
+import { revealLabel } from "../system";
 import { limitsOf } from "../limitRows";
 import { SidebarSettings } from "./SidebarSettings";
 import { UpdateCard } from "./UpdateCard";
@@ -385,7 +386,7 @@ export function Sidebar({
           { id: "new", label: t("New question in {name}", { name: sp.name }) },
           ...(roots.length > SHOWN ? [{ id: "all", label: t("Show all chats · {n}", { n: roots.length }) }] : []),
           { id: "settings", label: t("Space settings") },
-          ...(host.revealSpace ? [{ type: "separator" as const }, { id: "reveal", label: t("Show in Finder") }] : []),
+          ...(host.revealSpace ? [{ type: "separator" as const }, { id: "reveal", label: revealLabel() }] : []),
         ],
         button,
       );
@@ -465,7 +466,7 @@ export function Sidebar({
                   {host.revealSpace && (
                     <button type="button" class="menu-item" role="menuitem" onClick={() => (menus.set(null), void host.revealSpace!(sp.id))}>
                       <Icon name="folder" size={16} />
-                      <span class="grow">{t("Show in Finder")}</span>
+                      <span class="grow">{revealLabel()}</span>
                     </button>
                   )}
                 </div>

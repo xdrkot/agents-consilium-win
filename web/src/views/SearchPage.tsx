@@ -4,7 +4,7 @@ import { api } from "../api";
 import { placeOf } from "../find";
 import { locale, t, tn } from "../i18n";
 import { pt } from "../i18n/presets";
-import { chatTitle, PROVIDER_NAMES } from "../model";
+import { chatTitle } from "../model";
 import { href, type Route, type SearchKind } from "../router";
 import type { FoundSession, SearchHit, SearchResult } from "../types";
 import { Icon } from "./icons";
@@ -25,7 +25,7 @@ const sectionLabel = (k: SearchKind): string =>
   ({ conclusion: t("Conclusions"), position: t("Positions"), dispute: t("Disputes"), source: t("Sources"), question: t("Question") })[k];
 
 const hitLabel = (h: SearchHit): string =>
-  h.kind === "position" && h.seat ? t("Position: {name}", { name: PROVIDER_NAMES[h.seat.provider] ?? h.seat.provider }) : h.kind === "dispute" ? t("Dispute") : sectionLabel(h.kind);
+  h.kind === "position" && h.seat ? t("Position: {name}", { name: pt(h.seat.title) ?? h.seat.title }) : h.kind === "dispute" ? t("Dispute") : sectionLabel(h.kind);
 
 const day = (iso: string): string => {
   const d = new Date(iso);

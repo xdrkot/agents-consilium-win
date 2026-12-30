@@ -9,8 +9,8 @@ export const usageHint = () => t("Tokens the agents reported over this consilium
 
 /** One row per provider that reported tokens, in a stable order. */
 export function usageRows(detail: SessionDetail): { provider: string; tokens: Tokens }[] {
-  const order = ["claude", "gemini", "gpt"];
-  const rank = (p: string) => (order.indexOf(p) + 1 || order.length + 1);
+  const order = Object.keys(PROVIDER_NAMES);
+  const rank = (p: string) => order.indexOf(p) + 1 || order.length + 1;
   return [...(detail.tokensUsed ?? [])].sort((a, b) => rank(a.provider) - rank(b.provider)).map((tokens) => ({ provider: tokens.provider, tokens }));
 }
 

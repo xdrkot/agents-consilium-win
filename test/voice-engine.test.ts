@@ -28,7 +28,8 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-describe("the speech helper process", () => {
+// Dictation has helpers for macOS only; the stand-in here is a shell script.
+describe.skipIf(process.platform === "win32")("the speech helper process", () => {
   it("starts once and answers several phrases, also at the same time", async () => {
     await engine.warmUp();
     expect(await Promise.all([engine.transcribe(phrase(1, 3)), engine.transcribe(phrase(1, 50_000))])).toEqual(["3 samples", "50000 samples"]);

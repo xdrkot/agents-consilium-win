@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { lang, t, tn } from "../i18n";
 import { pt } from "../i18n/presets";
-import { formatDate, formatDuration, PROVIDER_NAMES } from "../model";
+import { formatDate, formatDuration, modelName, PROVIDER_NAMES } from "../model";
 import { withTransition } from "../motion";
 import { navigate } from "../router";
 import type { EvalCell, EvalChoice, EvalForecast, EvalInfo, EvalQuestion, EvalRun, EvalScore, Meta, ProviderId } from "../types";
@@ -14,11 +14,16 @@ import { compact } from "./TokenUsage";
 import { LIMIT_COLORS } from "../limitRows";
 import { Skel } from "./Skeleton";
 
-const AGENTS: ProviderId[] = ["claude", "gemini", "gpt"];
-const DEFAULT_COLUMNS = ["panel:expert", "panel:economy", "agent:claude", "agent:gemini", "agent:gpt"];
+/** Single agents to compare the panels with: "provider" or "provider:model". */
+const AGENTS = ["claude:opus", "claude:sonnet", "claude:haiku", "gemini", "gpt"];
+const DEFAULT_COLUMNS = ["panel:expert", "panel:economy", ...AGENTS.slice(0, 3).map((a) => `agent:${a}`)];
 const POLL_MS = 1500;
 
-const choiceOf = (id: string): EvalChoice => (id.startsWith("panel:") ? { panel: id.slice(6) } : { agent: id.slice(6) as ProviderId });
+const choiceOf = (id: string): EvalChoice => {
+  if (id.startsWith("panel:")) return { panel: id.slice(6) };
+  const [agent, model] = id.slice(6).split(":");
+  return { agent: agent as ProviderId, ...(model ? { model } : {}) };
+};
 
 /** "1 h 40 min" for a whole run. */
 function longTime(ms: number): string {
@@ -89,7 +94,10 @@ function SetupView({ meta }: { meta: Meta | null }) {
   const known = useMemo(() => {
     const m = new Map<string, { name: string; providers: string[] }>();
     for (const p of meta?.panels ?? []) m.set(`panel:${p.id}`, { name: pt(p.name), providers: p.participants.map((x) => x.provider) });
-    for (const a of AGENTS) m.set(`agent:${a}`, { name: PROVIDER_NAMES[a]!, providers: [a] });
+    for (const a of AGENTS) {
+      const [provider, model] = a.split(":");
+      m.set(`agent:${a}`, { name: modelName(model, provider), providers: [provider!] });
+    }
     return m;
   }, [meta]);
   const cols = meta ? (columns ?? DEFAULT_COLUMNS).filter((c) => known.has(c)) : [];
@@ -478,7 +486,7 @@ function Details({ run, q, cellOf }: { run: EvalRun; q: EvalQuestion; cellOf: (c
                 )}
                 {x.reason && (
                   <p class="muted">
-                    {x.judge ? `${t("Judge {name}", { name: PROVIDER_NAMES[x.judge] ?? x.judge })}: ` : ""}
+                    {x.judge ? `${t("Judge {name}", { name: modelName(x.judge) })}: ` : ""}
                     {x.reason}
                   </p>
                 )}

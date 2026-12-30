@@ -2,48 +2,32 @@
 
 [Українська](../uk/GUIDE.md) · **English**
 
-This page collects every detail that did not fit into the [README](../../README.en.md): agent isolation, API keys, the macOS app, the command line, MCP, panels, the output format, the server API and publishing the site. The project's original plan (archived): [PLAN.md](PLAN.md).
+This page collects every detail that did not fit into the [README](../../README.en.md): agent isolation, the desktop app, the command line, MCP, panels, the output format and the server API. The project's original plan (archived): [PLAN.md](PLAN.md).
 
 ## Requirements and checking the environment
 
 - Node.js 22+
-- At least two agents. Each can be connected with an [API key](#connecting-with-an-api-key) or with a subscription and a CLI you are already signed in to:
-  - **Claude**: [Claude Code](https://code.claude.com) signed in to your plan (`claude`, then `/login`)
-  - **Gemini**: the Antigravity CLI `agy` signed in to Google AI Pro
-  - **GPT**: the Codex CLI `codex` signed in to ChatGPT (`codex login`)
+- [Claude Code](https://code.claude.com), signed in to your Claude plan: `claude auth login`
+- Optional: Codex, signed in to ChatGPT (`codex login`), and Antigravity CLI, signed in to Google (`agy login`). Free plans work.
 
-The ACP adapters for Claude and GPT (`@agentclientprotocol/claude-agent-acp`, `@agentclientprotocol/codex-acp`) are fetched through `npx` automatically. The Claude adapter runs your installed `claude`, so new models appear once you update it; if it is older than 2.1.352, the Claude Code bundled with the adapter is used. Consilium deliberately removes API keys (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY` and so on) from the agents' environment, so usage comes from the subscription.
+Every participant is a separate run of its agent's own program. Consilium finds `claude`, `codex` and `agy` on PATH or in the usual install folders, and on Windows also the Codex inside the ChatGPT app; `CLAUDE_CODE_EXECUTABLE`, `CODEX_PATH` and `AGY_PATH` name another one. The ACP adapters for Claude and Codex are ordinary dependencies and run on the same Node, so there is no `npx` and no shell script on the way; `agy acp` speaks ACP itself. npm downloads another copy of Codex with its adapter; Consilium never starts it, always yours, and the desktop packages leave it out.
+
+Only a plan counts as signed in, never an API key (for Claude: `claude auth login`, or a `claude setup-token` token in `CLAUDE_CODE_OAUTH_TOKEN`). Consilium removes the `ANTHROPIC_*`, `OPENAI_*`, `CODEX_API_KEY`, `GEMINI_API_KEY` and `GOOGLE_API_KEY` keys and the switches to other clouds from the agents' environment, so nothing is billed per token.
 
 Check that everything is ready:
 
-```bash
+```
 npm install
-npm run dev -- doctor          # are the CLIs installed
-npm run dev -- doctor --live   # minimal real calls (spends a little of the limits)
+npm run dev -- doctor                  # which agents are installed and signed in; --only gpt checks one
+npm run dev -- doctor --live           # minimal real calls (spends a little of the limits)
+npm run dev -- doctor --live --probe   # + reading a file, and that writing, commands and outside files are blocked
 ```
 
-Doctor also warns if any participant would get knowledge the others don't have: `agy`'s global rules and skills in `~/.gemini`, a global `~/.codex/AGENTS.md`, or a sessions folder inside a git repository with `AGENTS.md`/`GEMINI.md`/`.agents/`. Claude starts without `CLAUDE.md`, auto memory and claude.ai connectors, and Codex without project `AGENTS.md` files. Codex starts with its own folder `~/.config/consilium/codex-home`, which only holds a link to your `~/.codex/auth.json`, so your personal `~/.codex/AGENTS.md` and `config.toml` don't reach the consilium. If Codex keeps its sign-in in the keychain rather than in `auth.json`, your usual folder stays, and doctor warns about it.
+How each agent is kept to reading and searching:
 
-## Connecting with an API key
-
-For each provider you can choose "Subscription" or "API key" (the Connection step in agent settings, or `consilium connect`). With a key Consilium calls the Anthropic, Google and OpenAI APIs itself, so that agent's CLI is not needed; billing is per token on your provider account.
-
-- The tools are the same: web search (Claude web search and web fetch, Google Search and URL context, OpenAI web search) and reading the session's materials through `list_files`, `read_file`, `search_files`, only inside the session folder.
-- Default models: `claude-opus-5-5`, `gemini-3.1-pro-preview`, `gpt-6.2-astra`; the model list in the panel comes from the API with your key.
-- Keys live in `~/.config/consilium/connections.json` (mode 0600). In the macOS app they are encrypted with the Keychain (Electron safeStorage).
-- Instead of saving the key you can set an environment variable: `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`/`GOOGLE_API_KEY` or `OPENAI_API_KEY`. The macOS app started from the Dock reads them from your login shell (`~/.zshrc`, `~/.zprofile`). A saved key wins over the variable.
-- On macOS you can keep the key in your own Keychain item named after the variable: Consilium looks for it before the environment variable.
-
-```bash
-security add-generic-password -U -s ANTHROPIC_API_KEY -a "$USER" -w   # asks for the key, it won't land in the history
-```
-- The key is checked by asking for the model list, which spends no tokens.
-
-```bash
-consilium connect claude --api                       # switch Claude to the API
-printf %s "$ANTHROPIC_KEY" | consilium connect claude --key-stdin
-consilium connect claude --subscription              # back to the subscription
-```
+- **Claude** starts without `CLAUDE.md`, your settings, hooks, auto memory and claude.ai connectors, and with five tools only: Read, Grep, Glob, WebSearch and WebFetch.
+- **GPT** has web search and no shell, on every system: Codex reads files by running commands, and on Windows its sandbox cannot keep those inside one folder. So the text of the materials goes into its first prompt, up to 160 KB; what does not fit is named there, and PDFs are not sent. It runs in its own Codex folder, `~/.config/consilium/codex-home`, which holds a link to your sign-in and none of your `config.toml`, `AGENTS.md`, MCP servers or history.
+- **Gemini** runs in its own Antigravity folder, `~/.config/consilium/antigravity-home`, without your rules, skills, permissions and history. There, commands and writing files are refused outright; other requests come to Consilium, which allows only reading inside the session folder, searching and the web.
 
 ## Web UI
 
@@ -62,29 +46,35 @@ What the UI has:
 - **Report**: the moderator's summary, sources, open questions, export to Markdown, PDF and `.zip`. After the report you can ask a participant or the moderator, or start a "What if" branch from any round.
 - **Position map**: how each participant's confidence changed, who agreed with whom, theses by round.
 - **Recurring consilium**: the same question daily, weekly or monthly, with a list of changes since the previous report.
-- The sidebar: session history, spaces, decisions, subscription usage for the month and the current limits of Claude, Gemini and GPT.
+- The sidebar: session history, spaces, decisions, subscription usage for the month and the current limits.
 
 Each part is described in the [user guide](user/README.md).
 
-## The macOS app
+## The desktop app
 
-```bash
-npm run desktop:dist      # builds release/Consilium-<version>-arm64.dmg and .zip
-npm run desktop:dist:dev  # builds release-dev/Consilium Dev-<version>-arm64.dmg and .zip
-npm run desktop           # run without building, for development
+```
+npm run desktop:dist      # packages for the system you are on, into release/
+npm run desktop:dist:dev  # "Consilium Dev", into release-dev/
+npm run desktop           # run without packaging, for development
 ```
 
-"Consilium Dev" installs next to the release: its own name, bundle id and DEV icon. Settings, spaces and the sessions folder are shared with the release; the dev build keeps API keys separately (`connections-dev.json`), because its Keychain item is its own. Both builds can run at the same time: each has its own Electron data folder, and the dev build writes the address for agents into `agent-api-dev.json`, so the release's MCP server always talks to the release. To have agents start consilia in the dev build, connect its own `bin/consilium-mcp` (`/Applications/Consilium Dev.app/Contents/Resources/app.asar.unpacked/bin/consilium-mcp`). `consilium://` links always open the release. Only in the dev build does the report of a Deep Research chat have a "Regenerate report" button: the moderator writes the report again with the current prompt, and the old one stays as `report.previous-<time>.md`.
+| System | Package |
+|---|---|
+| Windows | an installer, `Consilium Setup <version>.exe` |
+| macOS | `.dmg` and `.zip` (Apple Silicon) |
+| Linux | `.deb` and `.tar.gz` |
 
-Open the `.dmg` and drag Consilium into Applications. Without the signing variables the app is signed locally (without an Apple Developer ID; how to sign and notarize is described in [signing.md](signing.md)), so if macOS says on first launch that it cannot verify the developer, open it with right click → "Open".
+The packages are not signed, so Windows and macOS warn on first launch ([signing on macOS](signing.md)). There are no automatic updates. An AppImage is not built: its files move on every start, so other agents could not be given the bridge's address.
 
 Inside are the same server and web UI, but:
-- a window without the browser frame, menu "File → New question" (⌘N) and "Show sessions folder in Finder";
-- files and folders from Finder are read in place, without uploading, and the "Choose files / folder" buttons open the system picker;
-- sessions are stored in `~/Documents/Consilium` (another folder: the `CONSILIUM_SESSIONS` variable);
-- PATH comes from your login shell, so `node`, `npx`, `claude`, `agy`, `codex` from nvm, Homebrew or `~/.local/bin` are found the same way as in the terminal;
+- files and folders are read in place, without uploading, and the system picker chooses them;
+- sessions are stored in `Documents/Consilium` (another folder: the `CONSILIUM_SESSIONS` variable);
+- on macOS and Linux PATH comes from your login shell, so the agents are found the same way as in the terminal;
 - quitting during a consilium asks for confirmation, because the agents will stop;
-- the first launch opens onboarding (menu "File → Agent settings…" opens it again): checking the CLIs and subscription sign-ins, install and sign-in commands with an "Open in Terminal" button, choosing the sessions folder, explaining permissions and a trial consilium (a demo that spends no limits, or a short real question).
+- the first launch opens the setup: the agents and their sign-ins, the sessions folder, permissions and a trial consilium. The install and sign-in commands can be opened in a terminal;
+- dictation exists on macOS only, and only when `npm run build:voice` was run before packaging (needs Xcode 26).
+
+"Consilium Dev" installs next to the release and shares its settings, spaces and sessions folder. It writes the address for agents into `agent-api-dev.json` and adds the "Regenerate report" button, the evaluation and the launch forecast.
 
 ## Command line
 
@@ -107,19 +97,20 @@ If the question is about your project, add its folder as a space and mention it 
 
 ## Starting a consilium from other AI agents (MCP)
 
-Claude Code, Codex, Antigravity CLI or any MCP client can start a consilium in the app itself, wait for it and get the report.
+Claude Code or any MCP client can start a consilium in the app itself, wait for it and get the report.
 
 1. In the app: Agent settings › "Calls from other agents" › "Allow agents to start a consilium".
-2. Connect the MCP server (you can copy the command from that step):
+2. Copy the `claude mcp add …` command (or the JSON for another client) from that step and run it. It starts the bridge with the app's own executable, so it is the same on every system and needs no Node.js.
 
-```sh
-claude mcp add --scope user consilium -- "/Applications/Consilium.app/Contents/Resources/app.asar.unpacked/bin/consilium-mcp"
-# from the repository: consilium mcp  (or bin/consilium-mcp)
+From the repository, after `npm run build`:
+
+```
+claude mcp add --scope user consilium -- node /path/to/consilium-app/dist/mcp/main.js
 ```
 
 Tools: `consilium_options` (scenarios, panels, spaces), `consilium_create_space` (add a project folder as a space), `consilium_start`, `consilium_wait` (call until the status is done), `consilium_status`, `consilium_note` (a note during the consilium: `to: "all"` for all participants before the next critique round, `to: "moderator"` only for the moderator, to weigh the answers in the report), `consilium_ask` (after the report: a question to one participant or the moderator; `to` takes an id, a letter or a role), `consilium_stop`. `consilium_start` can take `moderatorBrief` right away, instructions for the moderator only. The answer holds the report text, the path to `report.md` and a `consilium://session/<id>/report` link that opens the report in the app.
 
-The app (or `consilium serve`) writes the port and a separate token into `~/.config/consilium/agent-api.json` (mode 0600). That token only opens `/api/agent/*`: an agent sees only sessions that agents started, and cannot turn access on for itself. If the app is open, the session shows up in the sidebar right away. If it is closed, the bridge starts `consilium serve --headless` in the background without a window: it writes into the app's sessions folder and exits by itself after 10 minutes idle (log: `~/.config/consilium/headless.log`). In the background, API keys saved in the app's Keychain are not available; subscriptions and keys from environment variables work.
+The app (or `consilium serve`) writes the port and a separate token into `~/.config/consilium/agent-api.json` (mode 0600). That token only opens `/api/agent/*`: an agent sees only sessions that agents started, and cannot turn access on for itself. If the app is open, the session shows up in the sidebar right away. If it is closed, the bridge starts `consilium serve --headless` in the background without a window: it writes into the app's sessions folder and exits by itself after 10 minutes idle (log: `~/.config/consilium/headless.log`).
 
 A session belongs to the space of the project it was started from: by `context.project`, otherwise by the agent's working folder (the client's MCP roots or the folder where the client started the bridge; Claude Code starts it in the project folder) or by the files passed. The deepest space wins, symlinks are resolved. The librarian does not run in this case.
 
@@ -129,18 +120,19 @@ Project context: an agent that already works in a project passes `context` (`pro
 
 | Panel | Participants | What for |
 |---|---|---|
-| `expert` (default) | analyst (Claude), skeptic (Gemini), pragmatist (GPT) | general research of a question |
-| `economy` | analyst and pragmatist (Gemini), skeptic (GPT) | saves Claude's limits: it only moderates |
-| `debate` | "for" (Claude) against "against" (Gemini), moderator as judge | yes-or-no decisions |
-| `devils-advocate` | analyst, pragmatist and devil's advocate (Gemini) | stress-testing the majority's position |
-| `expert-panel` | engineer (Claude), economist (Gemini), risk analyst (GPT) | views from different professional angles |
+| `expert` (default) | analyst (Sonnet), skeptic (Opus), pragmatist (Haiku) | general research of a question |
+| `mixed` | analyst (Claude), skeptic (GPT), pragmatist (Gemini), one round, Claude moderates | independent companies, small enough for free plans |
+| `economy` | analyst and pragmatist (Haiku), skeptic (Sonnet) | saves the limits |
+| `debate` | "for" against "against", both Sonnet, moderator as judge | yes-or-no decisions |
+| `devils-advocate` | analyst (Sonnet), pragmatist (Haiku), devil's advocate (Opus) | stress-testing the majority's position |
+| `expert-panel` | engineer (Opus), economist and risk analyst (Sonnet) | views from different professional angles |
 | `smoke`, `smoke-trio` | 2 or 3 participants, one round | a quick check that everything works |
 
-The default moderator is Claude, the fallback is Gemini. One provider can take several seats.
+A participant has a `provider` (`claude` when left out, `gemini` or `gpt`) and a `model` (for Claude `opus`, `sonnet`, `haiku`, `fable` or a full id; for the others an id from the app's list, which depends on the plan). Without `model` the agent's default answers. `moderator.fallback` writes the report when the moderator cannot: it is either another model of the same provider or another provider. Claude's 5-hour limit is shared by all its models, so only another provider helps with an empty plan.
 
 Put your own roles, panels and scenarios into `~/.config/consilium/{roles,panels,scenarios}/*.yaml`: they override the built-in ones from `presets/`. A scenario is YAML with extra instructions on top of the shared engine (independent positions → critique → moderator's check → synthesis): sides (`stances`), instructions for the opening, the critique and the moderator's decision, its own report sections. A participant gets a side through the `stance` field in the panel.
 
-The working methods for the first round are in `presets/skills/*.yaml`: `phases` says when a method applies, `roles` for which built-in roles (without it, for everyone), `providers` for which of Claude, Gemini and GPT (without it, for all three), `text` is the full version and `short` the one for `fast` depth. A participant gets at most two. These files come only with the app; there is no user folder for them.
+The working methods for the first round are in `presets/skills/*.yaml`: `phases` says when a method applies, `roles` for which built-in roles (without it, for everyone), `text` is the full version and `short` the one for `fast` depth. A participant gets at most two. These files come only with the app; there is no user folder for them.
 
 Your own panels can also be created, changed and imported in the app, on the "Participant panels" page. These are the same files: the panel id (the file name) stays the same after a rename, so `--panel` keeps working, and comments in the file are kept. The `spaces` field lists the spaces where the panel is offered first. An import always creates a new panel, writes only the settings, without comments, and does not carry `spaces` or `transport` over: someone else's file does not decide how agents are started.
 
@@ -161,7 +153,7 @@ The same sessions are visible in the web UI. Next to the session folders the app
 
 ## Security
 
-- Agents can search the internet and read only their session's materials. Writing files and running commands is forbidden to them (GPT reads files only through an isolated read-only shell).
+- Agents can search the internet and read only their session's materials. Writing files and running commands is forbidden to them.
 - The web server listens only on `127.0.0.1` and lets in only with a one-time token, which `npm start` hands to the browser itself.
 
 ## Development
@@ -169,7 +161,7 @@ The same sessions are visible in the web UI. Next to the session folders the app
 ```bash
 npm run check      # typecheck + lint + tests
 npm run build      # core + web UI (dist/)
-npm run dev -- doctor --only claude,gemini --live --probe  # + reading a file, write ban, web access over ACP
+npm run dev -- doctor --live --probe  # + reading a file, write ban, web access over ACP
 ```
 
 Web UI (Preact + Vite, `web/`): `npm run dev -- serve --no-token` in one terminal and `npm run dev:web` (Vite with a proxy to 4317) in another. Server options: `serve [--port <n>|0] [--host <address>] [--open] [--demo] [--no-token] [--headless] [--idle-exit <minutes>] [-o <folder>]` (`--host` takes local addresses only), the token can also be set with `CONSILIUM_TOKEN`, the port with `CONSILIUM_PORT`.
@@ -180,7 +172,7 @@ Server API (`:id` is the name of the session folder, or the id of a series or a 
 |---|---|
 | `GET /api/meta` | panels, scenarios, roles, version |
 | `GET /api/usage`, `GET /api/models?provider=` | subscription usage and limits, an agent's models |
-| `GET\|POST /api/setup`, `PUT /api/connections/:provider` | agent status and settings, subscription or API key |
+| `GET\|POST /api/setup` | the state of the agents and the settings |
 | `GET\|POST /api/sessions`, `GET\|PUT\|DELETE /api/sessions/:id` | the list, a new consilium, one session, its title and pin, deleting it |
 | `GET /api/search?q=` | search in the questions and reports of all sessions |
 | `GET /api/sessions/:id/events` | live events (SSE) |
@@ -199,14 +191,3 @@ Server API (`:id` is the name of the session folder, or the id of a series or a 
 | `/api/agent/*` | the separate access for MCP |
 
 Requests that change something need the `X-Consilium: 1` header.
-
-## Site and releases
-
-The landing site lives in `site/` (static HTML with no build; locally: `npx serve site`). The code here is private, so the site and the build files are published to a separate public repository, [Nuclominus/consilium-app](https://github.com/Nuclominus/consilium-app), and the site opens at https://nuclominus.github.io/consilium-app/.
-
-One-time setup:
-1. A fine-grained GitHub token with access only to `consilium-app`, permission Contents: Read and write. Add it to this repository as the `RELEASES_TOKEN` secret.
-2. Run the `Site` workflow (or change something in `site/` on `develop`): it puts the site into the `gh-pages` branch of `consilium-app`, separate from the default branch.
-3. In `consilium-app`: Settings → Pages → Deploy from a branch → `gh-pages`, `/ (root)`.
-
-To release a new version, run `npm run release -- minor` (or `patch`, `major`, an exact version). The command prepares the release notes, shows them, and after you confirm merges the pull request and pushes the tag; details are in [signing.md](signing.md#releasing). The `Release macOS app` workflow builds the `.dmg` and `.zip` on a macOS runner and publishes the release in `consilium-app` (the DMG is always named `Consilium-arm64.dmg`, so the README's `releases/latest/download/Consilium-arm64.dmg` link leads to the latest version), and the site's "Download" buttons pick up the latest one by themselves.

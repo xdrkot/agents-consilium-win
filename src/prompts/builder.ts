@@ -26,8 +26,11 @@ export interface PeerPosition extends SeatView {
  */
 export function languageRule(language: string): string {
   const target = language === "auto" ? "the same language as the question" : `this language: ${language}`;
-  return `Write all prose in ${target}, including every text value inside the JSON block. This holds even though these instructions are in English and the materials or other participants may use another language. Keep code, identifiers, file names and direct quotes as written.`;
+  return `Write all prose in ${target}, including every text value inside the JSON block. This holds even though these instructions are in English, and your role description, the materials or other participants may use another language. Keep code, identifiers, file names and direct quotes as written.`;
 }
+
+/** Repeated at the end of the opening: a small model otherwise answers in the language of its role, which comes first. */
+const QUESTION_LANGUAGE = "Answer in the language the question is written in, not in the language of your role description.";
 
 const PACK_ROOT = "materials/project/";
 const PREVIOUS_DIR = "materials/previous-sessions/";
@@ -76,10 +79,6 @@ disagree_with may be an empty list. List only disagreements that would change th
 withdrawn may be an empty list too. Move an argument there instead of dropping it silently.
 shift: "none" if your position is the same; "refined" if your main conclusion stands and you only added detail, caveats or wording; "changed" if your main conclusion or recommendation moved.`;
 
-/**
- * Some agents (Codex) can read files only through shell commands in a read-only sandbox,
- * so a blanket "do not run commands" makes them skip the materials.
- */
 /** Turn depth in prompts: "unlimited" when someone ran Deep Research, so dossiers are discussed in full. */
 export type TurnDepth = Depth | "unlimited";
 
@@ -93,13 +92,12 @@ export function depthRule(depth: TurnDepth): string {
 
 const LIMITS_RULE = "- If the person who asked limits the sources or the scope (for example, only the provided materials, no web search, or one country), that limit comes before every other rule and method in this prompt.";
 
-function rules(readsViaShell: boolean, depth: TurnDepth | null = "standard"): string {
-  const access = readsViaShell
-    ? "- You may search the web and read the provided materials. To read files in the current working directory, use read-only shell commands (cat, sed -n, head, ls, rg); the sandbox allows this. Do not create, edit or delete files, and do not run any other commands."
-    : "- You may search the web and read the provided materials. Do not create, edit or delete files, and do not run commands.";
+const ACCESS_RULE = "- You may search the web and read the provided materials. Do not create, edit or delete files, and do not run commands.";
+
+function rules(depth: TurnDepth | null = "standard"): string {
   return `Rules of the consilium:
 - You are one of several independent participants. Others are other AI agents with different roles.
-${access}
+${ACCESS_RULE}
 - Separate facts from assumptions. Use web search to verify key facts before citing them.
 - Cite a source for every important factual claim. Mark a source you did not actually open in this session as "(unverified)".
 ${LIMITS_RULE}${depth ? `\n${depthRule(depth)}` : ""}`;
@@ -121,7 +119,8 @@ export function participantInstructions(args: { seat: SeatView; role: Role; scen
   return `You take part in a consilium: several independent AI participants research one question, critique each other's positions over rounds, and a separate moderator writes the report.
 You are Participant ${args.seat.label}. Your role for the whole consilium: ${args.role.title}.
 ${args.role.prompt.trim()}${stanceBlock}
-Stay in this role in every round. Follow the format each turn asks for.`;
+Stay in this role in every round. Follow the format each turn asks for.
+The role above may be written in another language than the question. That says nothing about the language of your answers: each turn tells you which one to use.`;
 }
 
 export function openingPrompt(args: {
@@ -132,8 +131,6 @@ export function openingPrompt(args: {
   language: string;
   scenario?: Scenario;
   stance?: string;
-  /** The agent reads files with shell commands in a read-only sandbox (Codex). */
-  readsViaShell?: boolean;
   depth?: TurnDepth;
   /** The participant wrote a Deep Research dossier in its previous turn. */
   researched?: boolean;
@@ -153,7 +150,7 @@ export function openingPrompt(args: {
 You are Participant ${args.seat.label}. Your role: ${args.role.title}.
 ${args.role.prompt.trim()}
 ${stanceBlock}${extra(args.scenario?.opening)}
-${rules(args.readsViaShell ?? false, args.depth)}
+${rules(args.depth)}
 - ${languageRule(args.language)}
 
 ${materialsBlock(args.materials)}
@@ -161,7 +158,7 @@ ${materialsBlock(args.materials)}
 Question:
 ${args.question}
 
-${research}${skills}Give your independent position on the question.
+${research}${skills}Give your independent position on the question.${args.language === "auto" ? " " + QUESTION_LANGUAGE : ""}
 ${POSITION_FORMAT}`;
 }
 
@@ -178,7 +175,6 @@ export function resumePreamble(args: {
   language: string;
   scenario?: Scenario;
   stance?: string;
-  readsViaShell?: boolean;
   depth?: TurnDepth;
   afterRound: number;
   own: PeerPosition;
@@ -196,7 +192,7 @@ export function resumePreamble(args: {
 You are Participant ${args.seat.label}. Your role: ${args.role.title}.
 ${args.role.prompt.trim()}
 ${stanceBlock}
-${rules(args.readsViaShell ?? false, args.depth)}
+${rules(args.depth)}
 - ${languageRule(args.language)}
 
 ${materialsBlock(args.materials)}
@@ -238,7 +234,6 @@ export function participantFollowUpPreamble(args: {
   language: string;
   scenario?: Scenario;
   stance?: string;
-  readsViaShell?: boolean;
   own: { round: number; text: string }[];
   peers: PeerPosition[];
   ownDossier?: string;
@@ -253,7 +248,7 @@ export function participantFollowUpPreamble(args: {
 You are Participant ${args.seat.label}. Your role: ${args.role.title}.
 ${args.role.prompt.trim()}
 ${stanceBlock}
-${rules(args.readsViaShell ?? false, null)}
+${rules(null)}
 
 ${materialsBlock(args.materials)}
 
@@ -310,8 +305,6 @@ export function critiquePrompt(args: {
   language: string;
   scenario?: Scenario;
   stance?: string;
-  /** The agent reads files with shell commands in a read-only sandbox (Codex). */
-  readsViaShell?: boolean;
   depth?: TurnDepth;
   /** What the moderator asked this round to settle. */
   focus?: string[];
@@ -508,8 +501,6 @@ export function researchPrompt(args: {
   language: string;
   scenario?: Scenario;
   stance?: string;
-  /** The agent reads files with shell commands in a read-only sandbox (Codex). */
-  readsViaShell?: boolean;
   /** The session may spawn read-only "researcher" subagents (Claude). */
   subagents?: boolean;
 }): string {
@@ -525,9 +516,6 @@ You can hand step 2 and 3 of the method to "researcher" subagents with your Agen
     : "";
   const stance = args.stance ? args.scenario?.stances[args.stance] : undefined;
   const stanceBlock = stance ? `\nYour assigned stance for the discussion later: ${stance.title}. Research both sides anyway: the dossier must be honest evidence, not advocacy.\n` : "";
-  const access = args.readsViaShell
-    ? "You may search the web and read the provided materials. To read files in the current working directory, use read-only shell commands (cat, sed -n, head, ls, rg); the sandbox allows this. Do not create, edit or delete files, and do not run any other commands."
-    : "You may search the web and read the provided materials. Do not create, edit or delete files, and do not run commands.";
   return `You take part in a consilium that researches a question from several angles.
 You are Participant ${args.seat.label}. Your role: ${args.role.title}.
 ${args.role.prompt.trim()}
@@ -535,7 +523,7 @@ ${stanceBlock}
 Before the discussion starts, you run a Deep Research phase: a thorough, independent investigation of the question. You have much more time than in a normal turn. Use it. Every participant follows the same method below.
 
 Rules for this phase:
-- ${access}
+${ACCESS_RULE}
 - Read the provided materials in full; they count as sources (cite them by their materials/... path).
 - Look for counter-evidence and the strongest case against what you find.
 - Mark a source you did not actually open in this session as "(unverified)".

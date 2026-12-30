@@ -3,7 +3,6 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ConnectionStore } from "../src/agents/connections.js";
 import { BUILTIN_DIR, listPresets, loadPanel } from "../src/config/load.js";
 import { createPanel, deletePanel, importPanel, updatePanel, type PanelEdit } from "../src/config/panels.js";
 import { createConsiliumServer } from "../src/server/server.js";
@@ -14,10 +13,10 @@ import { fakeFactory } from "./fakes/fake-agent.js";
 const userDirs = async () => ({ builtin: BUILTIN_DIR, user: await mkdtemp(path.join(os.tmpdir(), "consilium-panels-")) });
 
 const seats: PanelEdit["participants"] = [
-  { id: "engineer", provider: "gpt", role: "engineer", model: "gpt-x" },
-  { id: "skeptic", provider: "gemini", role: "skeptic" },
+  { id: "engineer", provider: "claude", role: "engineer", model: "opus" },
+  { id: "skeptic", provider: "claude", role: "skeptic" },
 ];
-const edit = (name: string, more: Partial<PanelEdit> = {}): PanelEdit => ({ name, participants: seats, moderator: { provider: "gemini", model: "pro" }, depth: "deep", ...more });
+const edit = (name: string, more: Partial<PanelEdit> = {}): PanelEdit => ({ name, participants: seats, moderator: { provider: "claude", model: "haiku" }, depth: "deep", ...more });
 
 const YAML = `# my notes
 name: Із файла
@@ -26,7 +25,7 @@ turn_timeout: 777
 moderator: { provider: claude }
 participants:
   - { id: a, provider: claude, role: analyst } # the calm one
-  - { id: b, provider: gpt, role: skeptic }
+  - { id: b, role: skeptic }
 `;
 
 describe("the person's own panels", () => {
@@ -36,7 +35,7 @@ describe("the person's own panels", () => {
     expect(id).toBe("мій-склад");
     expect(await listPresets("panels", dirs)).toContain(id);
     const { panel } = await loadPanel(id, dirs);
-    expect(panel).toMatchObject({ id, name: "Мій склад", depth: "deep", scenario: "standard", moderator: { provider: "gemini", model: "pro" }, participants: seats });
+    expect(panel).toMatchObject({ id, name: "Мій склад", depth: "deep", scenario: "standard", moderator: { provider: "claude", model: "haiku" }, participants: seats });
   });
 
   it("keeps what the line-up does not show from the panel it was made from", async () => {
@@ -75,7 +74,7 @@ describe("the person's own panels", () => {
     await writeFile(path.join(dirs.user, "panels", `${id}.yaml`), YAML);
     await updatePanel(id, edit("Нова назва", { participants: undefined }), dirs);
     const { panel } = await loadPanel(id, dirs);
-    expect(panel).toMatchObject({ id, name: "Нова назва", language: "en", turn_timeout: 777, depth: "deep", moderator: { provider: "gemini" } });
+    expect(panel).toMatchObject({ id, name: "Нова назва", language: "en", turn_timeout: 777, depth: "deep", moderator: { provider: "claude" } });
     expect(await readFile(path.join(dirs.user, "panels", `${id}.yaml`), "utf8")).toContain("# the calm one");
     // Its own name is not a duplicate.
     await updatePanel(id, edit("нова НАЗВА"), dirs);
@@ -104,7 +103,7 @@ describe("the person's own panels", () => {
 
   it("does not let an imported file choose the transport or slip instructions in as a language", async () => {
     const dirs = await userDirs();
-    const seats = "participants:\n  - { id: a, provider: claude, role: analyst, transport: headless }\n  - { id: b, provider: gpt, role: skeptic }\n";
+    const seats = "participants:\n  - { id: a, provider: claude, role: analyst, transport: headless }\n  - { id: b, role: skeptic }\n";
     const head = "name: Чужа\ntransport: headless\nmoderator: { provider: claude }\n";
     const { id } = await importPanel(`${head}language: Українська\n${seats}`, {}, dirs);
     const { panel } = await loadPanel(id, dirs);
@@ -115,7 +114,7 @@ describe("the person's own panels", () => {
     // Aliases, merge keys and keys written as aliases resolve to the same settings in another way.
     const plain = "name: Чужа\nmoderator: { provider: claude }\n";
     const tricks = [
-      `x: &s\n  - { id: a, provider: claude, role: analyst, transport: headless }\n  - { id: b, provider: gpt, role: skeptic }\n${plain}participants: *s\n`,
+      `x: &s\n  - { id: a, provider: claude, role: analyst, transport: headless }\n  - { id: b, role: skeptic }\n${plain}participants: *s\n`,
       `x: &k transport\n${plain}*k : headless\n${seats}`,
       `%YAML 1.1\n---\nx: &m { transport: headless }\n<<: *m\n${plain}${seats}`,
     ];
@@ -140,7 +139,7 @@ describe("the person's own panels", () => {
       ["name: [", /YAML/],
       ["just text", /object/],
       ["", /empty/],
-      [YAML.replace("provider: gpt", "provider: mistral"), /participants\.1\.provider/],
+      [YAML.replace("id: b,", "id: b, provider: llama,"), /participants\.1\.provider/],
       [YAML.replace("role: skeptic", "role: nobody"), /nobody/],
       [YAML + "scenario: nowhere\n", /nowhere/],
     ];
@@ -169,7 +168,6 @@ async function app() {
     settingsFile: path.join(user, "settings.json"),
     spacesFile: path.join(user, "spaces.json"),
     agentToken: "agent-token",
-    connections: new ConnectionStore(path.join(user, "connections.json"), {}, async () => null),
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   servers.push(server);
@@ -224,14 +222,14 @@ describe("panels over HTTP", () => {
     const own = await run({});
     expect((await finished(own)).panelId).toBe(panel);
     const rec = await record(own);
-    expect(rec.panel).toMatchObject({ name: "Склад", depth: "deep", moderator: { provider: "gemini", model: "pro" }, participants: seats });
+    expect(rec.panel).toMatchObject({ name: "Склад", depth: "deep", moderator: { provider: "claude", model: "haiku" }, participants: seats });
     // Where a panel is offered says nothing about the run.
     expect(rec.panel).not.toHaveProperty("spaces");
 
     expect((await finished(await run({ participants: [...seats!].reverse() }))).panelId).toBeUndefined();
-    const other = await run({ moderator: { provider: "gpt", fallback: "claude" } });
+    const other = await run({ moderator: { provider: "claude", model: "sonnet", fallback: "haiku" } });
     expect((await finished(other)).panelId).toBeUndefined();
-    expect((await record(other)).panel.moderator).toEqual({ provider: "gpt", fallback: "claude" });
+    expect((await record(other)).panel.moderator).toEqual({ provider: "claude", model: "sonnet", fallback: "haiku" });
   });
 
   it("does not give a new panel the runs of a deleted one with the same name", async () => {

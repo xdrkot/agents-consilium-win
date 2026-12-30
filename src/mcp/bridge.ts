@@ -4,11 +4,12 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { appVersion } from "../version.js";
 import { AGENT_API_FILE, readAgentApi, type AgentApiInfo } from "./discovery.js";
 
 /**
  * `consilium mcp`: a stdio MCP server that lets any MCP client (Claude Code, Claude Desktop,
- * Codex, Antigravity CLI...) start a consilium in the running Consilium app, wait for it and get the
+ * an IDE...) start a consilium in the running Consilium app, wait for it and get the
  * report. It holds no state: everything goes to the app's /api/agent/* over 127.0.0.1.
  *
  * Plain JSON-RPC over newline-delimited stdio, as the MCP spec defines it; no SDK, so the app
@@ -16,10 +17,10 @@ import { AGENT_API_FILE, readAgentApi, type AgentApiInfo } from "./discovery.js"
  */
 
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "consilium", title: "Consilium", version: "0.9.1" };
+const SERVER_INFO = { name: "consilium", title: "Consilium", version: appVersion() };
 
-const INSTRUCTIONS = `Consilium runs a role-play discussion of one question between several AI agents (Claude, Gemini, GPT) on this computer (in the Consilium app if it is open, otherwise in a background server with no window): independent answers, cross-critique, then a moderator's report.
-Use it when the person asks for a consilium, a second opinion from several models, or a structured debate.
+const INSTRUCTIONS = `Consilium runs a role-play discussion of one question between several AI agents (Claude, and Gemini and GPT where they are connected) with different roles, on this computer (in the Consilium app if it is open, otherwise in a background server with no window): independent answers, cross-critique, then a moderator's report.
+Use it when the person asks for a consilium, several independent views, or a structured debate.
 If you work in a project, pass \`context\` to consilium_start: you pick the files the participants read.
 Flow: consilium_options (scenarios, panels, spaces) -> consilium_start -> consilium_wait, repeated until status is done, stopped, failed or interrupted. A consilium takes minutes (fast) to half an hour (deep).
 While it runs you can steer it with consilium_note: to "all" reaches the participants before the next critique round; to "moderator" reaches only the moderator, for how to judge the answers in the report. To brief the moderator from the start, pass moderatorBrief to consilium_start.
@@ -457,7 +458,7 @@ function startHeadless(): Promise<boolean> {
     const logFile = path.join(path.dirname(AGENT_API_FILE), "headless.log");
     const log = openSync(logFile, "a", 0o600);
     chmodSync(logFile, 0o600);
-    const child = spawn(process.execPath, [cli, "serve", "--headless"], { detached: true, stdio: ["ignore", log, log], env: process.env });
+    const child = spawn(process.execPath, [cli, "serve", "--headless"], { detached: true, stdio: ["ignore", log, log], env: process.env, windowsHide: true });
     child.unref();
     return Promise.resolve(child.pid !== undefined);
   } catch {

@@ -3,13 +3,12 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ConnectionStore } from "../src/agents/connections.js";
 import { BUILTIN_DIR } from "../src/config/load.js";
 import { pastRun } from "../src/server/forecast.js";
 import { PlannedLaunches } from "../src/server/planned.js";
 import { createConsiliumServer } from "../src/server/server.js";
 import type { SessionRecord } from "../src/session/store.js";
-import { forecastLaunch, forecastTime, type LaunchPlan, type PastRun, type ProviderLimits, replacementFor } from "../src/usage/forecast.js";
+import { forecastLaunch, forecastTime, type LaunchPlan, type PastRun, type ProviderLimits } from "../src/usage/forecast.js";
 import { fakeFactory } from "./fakes/fake-agent.js";
 
 /** Every JSON file the server reads through the shared reader. */
@@ -51,19 +50,19 @@ const of = (f: ReturnType<typeof forecastLaunch>, provider: string) => f.provide
 
 describe("launch forecast", () => {
   it("gives no time and no cost without past runs", () => {
-    const f = forecastLaunch(plan, [], limits(), [], NOW);
+    const f = forecastLaunch(plan, [], limits(), NOW);
     expect(f).toMatchObject({ basis: "none", runs: 0 });
     expect(f.time).toBeUndefined();
     expect(of(f, "gpt")).toEqual({ provider: "gpt", limit: "known", window: "fiveHour", percent: 20, short: false });
   });
 
   it("does not guess from two runs, nor from runs of another depth", () => {
-    expect(forecastLaunch(plan, three.slice(1), limits(), [], NOW).basis).toBe("none");
-    expect(forecastLaunch({ ...plan, depth: "fast" }, three, limits(), [], NOW).basis).toBe("none");
+    expect(forecastLaunch(plan, three.slice(1), limits(), NOW).basis).toBe("none");
+    expect(forecastLaunch({ ...plan, depth: "fast" }, three, limits(), NOW).basis).toBe("none");
   });
 
   it("takes the range and the use from similar runs", () => {
-    const f = forecastLaunch(plan, three, limits(), [], NOW);
+    const f = forecastLaunch(plan, three, limits(), NOW);
     expect(f).toMatchObject({ basis: "similar", runs: 3, time: { low: 16 * MIN, high: 20 * MIN } });
     expect(of(f, "claude")).toMatchObject({ percent: 34, cost: 20, short: false });
     expect(f.startAt).toBeUndefined();
@@ -71,11 +70,11 @@ describe("launch forecast", () => {
 
   it("marks an estimate from other line-ups as rough", () => {
     const pair = three.map((r) => ({ ...r, seats: { claude: 1, gemini: 1 } }));
-    expect(forecastLaunch(plan, pair, limits(), [], NOW)).toMatchObject({ basis: "rough", runs: 3 });
+    expect(forecastLaunch(plan, pair, limits(), NOW)).toMatchObject({ basis: "rough", runs: 3 });
   });
 
   it("scales time by rounds and use by the provider's own turns", () => {
-    const f = forecastLaunch({ ...plan, rounds: 1, seats: { claude: 1, gpt: 2 } }, three, limits(), [], NOW);
+    const f = forecastLaunch({ ...plan, rounds: 1, seats: { claude: 1, gpt: 2 } }, three, limits(), NOW);
     expect(f.time!.low).toBe(12 * MIN);
     // Two seats with two turns each instead of one with three.
     expect(of(f, "gpt").cost).toBe(40);
@@ -83,64 +82,55 @@ describe("launch forecast", () => {
 
   it("expects the early end only of a launch that allows it", () => {
     const early = [0, 1, 2].map((x) => run(x, 30, { stoppedAfter: 1, time: { start: 0, answers: 4 * MIN, critique: 4 * MIN, check: MIN, report: 3 * MIN } }));
-    expect(forecastLaunch({ ...plan, earlyStop: true }, early, [], [], NOW).time!.low).toBe(12 * MIN);
-    expect(forecastLaunch(plan, early, [], [], NOW).time!.low).toBe(15 * MIN);
+    expect(forecastLaunch({ ...plan, earlyStop: true }, early, [], NOW).time!.low).toBe(12 * MIN);
+    expect(forecastLaunch(plan, early, [], NOW).time!.low).toBe(15 * MIN);
   });
 
   it("estimates the moderator's use even when no past run had checks", () => {
     // 1 answer, 2 critiques, 1 check as another turn, and the report: 60 of the 50 the run took.
-    expect(of(forecastLaunch({ ...plan, earlyStop: true }, three, limits(), [], NOW), "claude").cost).toBe(24);
+    expect(of(forecastLaunch({ ...plan, earlyStop: true }, three, limits(), NOW), "claude").cost).toBe(24);
   });
 
   it("names the stage, the reset and the start when a limit falls short", () => {
-    const f = forecastLaunch(plan, three, limits({ fiveHour: { percent: 85, resetsAt: RESET } }), [], NOW);
+    const f = forecastLaunch(plan, three, limits({ fiveHour: { percent: 85, resetsAt: RESET } }), NOW);
     expect(of(f, "gpt")).toEqual({ provider: "gpt", limit: "known", window: "fiveHour", percent: 85, cost: 30, short: true, stage: "critique", resetsAt: RESET });
     expect(f.startAt).toBe("2026-12-24T14:41:00.000Z");
   });
 
   it("does not name the stage without token counts", () => {
     const plain = three.map((r) => ({ ...r, use: { gpt: { fiveHour: 30 } } }));
-    const gpt = of(forecastLaunch(plan, plain, limits({ fiveHour: { percent: 85, resetsAt: RESET } }), [], NOW), "gpt");
+    const gpt = of(forecastLaunch(plan, plain, limits({ fiveHour: { percent: 85, resetsAt: RESET } }), NOW), "gpt");
     expect(gpt.short).toBe(true);
     expect(gpt.stage).toBeUndefined();
   });
 
   it("offers no start when the reset is unknown or an empty window is too small", () => {
-    expect(forecastLaunch(plan, three, limits({ fiveHour: { percent: 85 } }), [], NOW).startAt).toBeUndefined();
+    expect(forecastLaunch(plan, three, limits({ fiveHour: { percent: 85 } }), NOW).startAt).toBeUndefined();
     const big = [run(0, 120), run(0, 120), run(0, 120)];
-    expect(forecastLaunch(plan, big, limits(), [], NOW).startAt).toBeUndefined();
+    expect(forecastLaunch(plan, big, limits(), NOW).startAt).toBeUndefined();
   });
 
-  it("says nothing about an unknown limit or an API key", () => {
-    const f = forecastLaunch(plan, three, limits({ fiveHour: undefined }).filter((l) => l.provider !== "claude"), ["gemini"], NOW);
+  it("says nothing about an unknown limit", () => {
+    const f = forecastLaunch(plan, three, limits({ fiveHour: undefined }).filter((l) => l.provider !== "claude"), NOW);
     expect(f.providers).toEqual([
       { provider: "claude", limit: "unknown", short: false },
-      { provider: "gemini", limit: "apiKey", short: false },
+      expect.objectContaining({ provider: "gemini", limit: "known", short: false }),
       { provider: "gpt", limit: "unknown", short: false },
     ]);
   });
 
   it("shows the window that runs out first and waits for all short ones", () => {
-    const weekly = forecastLaunch(plan, three, limits({ sevenDay: { percent: 98, resetsAt: LATER } }), [], NOW);
+    const weekly = forecastLaunch(plan, three, limits({ sevenDay: { percent: 98, resetsAt: LATER } }), NOW);
     expect(of(weekly, "gpt")).toMatchObject({ window: "sevenDay", percent: 98, cost: 3, short: true, resetsAt: LATER });
-    const both = forecastLaunch(plan, three, limits({ fiveHour: { percent: 95, resetsAt: RESET }, sevenDay: { percent: 98, resetsAt: LATER } }), [], NOW);
+    const both = forecastLaunch(plan, three, limits({ fiveHour: { percent: 95, resetsAt: RESET }, sevenDay: { percent: 98, resetsAt: LATER } }), NOW);
     expect(of(both, "gpt")).toMatchObject({ window: "fiveHour", resetsAt: LATER });
   });
 
   it("counts a window whose reset time has passed as empty", () => {
-    const f = forecastLaunch(plan, three, limits({ fiveHour: { percent: 95, resetsAt: "2026-12-24T11:00:00Z" } }), [], NOW);
+    const f = forecastLaunch(plan, three, limits({ fiveHour: { percent: 95, resetsAt: "2026-12-24T11:00:00Z" } }), NOW);
     expect(of(f, "gpt")).toMatchObject({ percent: 0, short: false });
   });
 
-  it("hands the seats to a provider with enough room, or to nobody", () => {
-    const predict = (l: ProviderLimits[]) => (p: LaunchPlan) => forecastLaunch(p, three, l, [], NOW);
-    const all = ["claude", "gemini", "gpt"];
-    const hot = limits({ fiveHour: { percent: 95, resetsAt: RESET } });
-    expect(replacementFor("gpt", plan, all, predict(hot))).toBe("gemini");
-    const full = hot.map((l) => ({ ...l, fiveHour: { percent: 100 } }));
-    expect(replacementFor("gpt", plan, all, predict(full))).toBeNull();
-    expect(replacementFor("claude", { ...plan, seats: { gemini: 1, gpt: 1 } }, all, predict(hot))).toBeNull();
-  });
 });
 
 const tokens = { input: 100, output: 0, cachedRead: 0, cachedWrite: 0 };
@@ -192,13 +182,12 @@ async function serve(devTools: boolean) {
   const sessionsDir = path.join(root, "sessions");
   const ledger = path.join(root, "ledger.jsonl");
   await writeFile(ledger, '{"at":"2026-12-\nnot json\n');
-  const connections = new ConnectionStore(path.join(root, "connections.json"), {}, async () => null);
-  const { server, planned } = createConsiliumServer({ sessionsDir, createAgent: fakeFactory().factory, ledger, configDirs: { builtin: BUILTIN_DIR, user: path.join(root, "user") }, settingsFile: path.join(root, "s.json"), spacesFile: path.join(root, "sp.json"), connections, devTools });
+  const { server, planned } = createConsiliumServer({ sessionsDir, createAgent: fakeFactory().factory, ledger, configDirs: { builtin: BUILTIN_DIR, user: path.join(root, "user") }, settingsFile: path.join(root, "s.json"), spacesFile: path.join(root, "sp.json"), devTools });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   servers.push(server);
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const send = (method: string, p: string, body?: unknown) => fetch(base + p, { method, headers: { "content-type": "application/json", "x-consilium": "1" }, body: JSON.stringify(body ?? {}) });
-  return { base, send, planned, sessionsDir, connections };
+  return { base, send, planned, sessionsDir };
 }
 
 describe("the dev gate", () => {
@@ -211,7 +200,7 @@ describe("the dev gate", () => {
   });
 
   it("reads past runs in a dev build, whatever damaged files lie around", async () => {
-    const { base, sessionsDir, connections } = await serve(true);
+    const { base, sessionsDir } = await serve(true);
     const add = async (id: string, transcript: string, spent: string) => {
       await mkdir(path.join(sessionsDir, id), { recursive: true });
       await writeFile(path.join(sessionsDir, id, "transcript.json"), transcript);
@@ -221,9 +210,7 @@ describe("the dev gate", () => {
     await add("good", JSON.stringify(record()), JSON.stringify({ spent: [{ provider: "gpt", fiveHour: { points: 7 } }] }));
     await add("cut-limits", JSON.stringify(record({ startedAt: "2026-12-21T10:00:00.000Z", finishedAt: "2026-12-21T10:00:12.000Z" })), '{"spent": [');
     await add("cut", '{"question": "Q', "{}");
-    await connections.setMode("gemini", "api");
-    const got = (await (await fetch(`${base}/api/forecast?limits=1`)).json()) as { runs: PastRun[]; apiKey: string[] };
-    expect(got.apiKey).toEqual(["gemini"]);
+    const got = (await (await fetch(`${base}/api/forecast?limits=1`)).json()) as { runs: PastRun[] };
     expect(got.runs.map((r) => r.use.gpt!.fiveHour)).toEqual([undefined, 7]);
   });
 
@@ -237,8 +224,7 @@ describe("the dev gate", () => {
       await writeFile(path.join(dir, "limits.json"), JSON.stringify({ spent: [{ provider: "gpt", fiveHour: { points: 7 } }] }));
     }
     filesRead.length = 0;
-    const times = (await (await fetch(`${base}/api/forecast`)).json()) as { runs: PastRun[]; apiKey?: string[] };
-    expect(times.apiKey).toBeUndefined();
+    const times = (await (await fetch(`${base}/api/forecast`)).json()) as { runs: PastRun[] };
     expect(times.runs.map((r) => r.use)).toEqual([{}, {}, {}]);
     expect(filesRead).not.toContain("limits.json");
 
@@ -247,7 +233,7 @@ describe("the dev gate", () => {
     expect(filesRead.filter((f) => f === "limits.json")).toHaveLength(3);
     const now = { ...plan, rounds: 1, seats: { claude: 1, gpt: 1 } };
     expect(forecastTime(now, times.runs)).toEqual({ basis: "similar", runs: 3, time: { low: 12_000, high: 12_000 } });
-    expect(forecastLaunch(now, full.runs, [], [], NOW)).toMatchObject(forecastTime(now, times.runs));
+    expect(forecastLaunch(now, full.runs, [], NOW)).toMatchObject(forecastTime(now, times.runs));
   });
 
   it("keeps the forecast off until it is turned on, and remembers the choice", async () => {

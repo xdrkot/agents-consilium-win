@@ -13,11 +13,11 @@ const roles = new Map<string, Role>([
 function panel(over: Partial<Panel> = {}): Panel {
   return PanelSchema.parse({
     name: "test",
-    moderator: { provider: "claude", fallback: "gemini" },
+    moderator: { provider: "claude", fallback: "sonnet" },
     participants: [
       { id: "a", provider: "claude", role: "analyst" },
-      { id: "b", provider: "gemini", role: "skeptic" },
-      { id: "c", provider: "gemini", role: "pragmatist" },
+      { id: "b", provider: "claude", model: "opus", role: "skeptic" },
+      { id: "c", provider: "claude", role: "pragmatist" },
     ],
     ...over,
   });
@@ -69,17 +69,17 @@ describe("runConsilium", () => {
     const events: ProgressEvent[] = [];
     const createAgent: typeof f.factory = async (req) => {
       const agent = await f.factory(req);
-      if (req.name === "b") f.agents.get("b")!.model = "gemini-4-neon";
+      if (req.name === "b") f.agents.get("b")!.model = "claude-opus-5-6";
       return agent;
     };
     const r = await runConsilium({ ...base, panel: panel(), createAgent, onProgress: (e) => events.push(e) });
-    expect(r.seats.map((s) => [s.model, s.usedModel])).toEqual([[undefined, "claude-opus-5-5"], [undefined, "gemini-4-neon"], [undefined, undefined]]);
+    expect(r.seats.map((s) => [s.model, s.usedModel])).toEqual([[undefined, "claude-opus-5-5"], ["opus", "claude-opus-5-6"], [undefined, undefined]]);
     expect(r.moderator.usedModel).toBe("claude-opus-5-5");
     // Once per agent, not on every turn.
     expect(events.filter((e) => e.type === "model")).toHaveLength(3);
   });
 
-  it("does not give the fallback moderator the first moderator's model", async () => {
+  it("names the fallback's model, not the first moderator's", async () => {
     const f = fakeFactory({
       moderator: () => {
         f.agents.get("moderator")!.model = "claude-opus-5-5";
@@ -87,7 +87,7 @@ describe("runConsilium", () => {
       },
     });
     const r = await runConsilium({ ...base, panel: panel(), createAgent: f.factory });
-    expect(r.moderator).toEqual({ provider: "gemini", model: undefined, usedFallback: true });
+    expect(r.moderator).toEqual({ provider: "claude", model: "sonnet", usedFallback: true });
   });
 
   it("anonymizes peers in critique prompts", async () => {
@@ -97,7 +97,7 @@ describe("runConsilium", () => {
     expect(critique).toContain("Participant B (role: Скептик)");
     expect(critique).toContain("Participant C (role: Прагматик)");
     expect(critique).not.toContain("Participant A (role");
-    expect(critique).not.toMatch(/gemini|claude/i);
+    expect(critique).not.toMatch(/opus|sonnet|claude/i);
   });
 
   it("passes the question, role and language rule in the opening prompt", async () => {
@@ -176,8 +176,8 @@ describe("runConsilium", () => {
     const f = fakeFactory({ moderator: () => ({ error: { kind: "auth", message: "expired" } }) });
     const r = await runConsilium({ ...base, panel: panel({ rounds: { critique: 0, early_stop: false } }), createAgent: f.factory });
     expect(r.report).toContain("Report by moderator-fallback");
-    expect(r.moderator).toMatchObject({ provider: "gemini", usedFallback: true });
-    expect(f.requests.find((q) => q.name === "moderator-fallback")?.provider).toBe("gemini");
+    expect(r.moderator).toMatchObject({ provider: "claude", model: "sonnet", usedFallback: true });
+    expect(f.requests.find((q) => q.name === "moderator-fallback")?.model).toBe("sonnet");
   });
 
   it("injects the user's note in interactive mode", async () => {
@@ -227,7 +227,7 @@ describe("runConsilium", () => {
   it("names the models to peers when critique is not anonymous", async () => {
     const f = fakeFactory();
     await runConsilium({ ...base, panel: panel({ rounds: { critique: 1, early_stop: false }, anonymous_critique: false }), createAgent: f.factory });
-    expect(f.agents.get("a")!.prompts[1]).toContain("Participant B (role: Скептик, model: Gemini)");
+    expect(f.agents.get("a")!.prompts[1]).toContain("Participant B (role: Скептик, model: Claude opus)");
   });
 
   it("adds the depth rule to the prompts", async () => {
@@ -319,13 +319,13 @@ describe("runConsilium", () => {
   describe("Deep Research", () => {
     const dossier = (name: string) => `Findings of ${name}.\n\n\`\`\`json\n${JSON.stringify({ summary: `${name} summary`, findings: ["f"], sources: ["https://src.example"], open_questions: [] })}\n\`\`\``;
     const researcher = (name: string) => (p: string, turn: number) => (p.includes("Deep Research phase") ? dossier(name) : position(`${name} view ${turn}`));
-    /** Claude over headless researches in its own session; over ACP, in a separate one with subagents. */
+    /** Over headless a seat researches in its own session; over ACP, in a separate one with subagents. */
     const withResearch = (ids: string[], over: Partial<Panel> = {}, claudeTransport: "acp" | "headless" = "headless") =>
       panel({
         participants: [
           { id: "a", provider: "claude", role: "analyst", deep_research: ids.includes("a"), transport: claudeTransport },
-          { id: "b", provider: "gemini", role: "skeptic", deep_research: ids.includes("b") },
-          { id: "c", provider: "gemini", role: "pragmatist", deep_research: ids.includes("c") },
+          { id: "b", provider: "claude", model: "opus", role: "skeptic", deep_research: ids.includes("b"), transport: "headless" },
+          { id: "c", provider: "claude", model: "opus", role: "pragmatist", deep_research: ids.includes("c") },
         ],
         ...over,
       });
@@ -400,7 +400,7 @@ describe("runConsilium", () => {
       expect(Object.keys(r.rounds[0]!.positions)).toContain("a");
     });
 
-    it("runs Claude's research in a separate session with research subagents", async () => {
+    it("runs research over ACP in a separate session with research subagents", async () => {
       const f = fakeFactory({ "a-research": researcher("a"), b: researcher("b") });
       await runConsilium({ ...base, panel: withResearch(["a", "b"], { rounds: { critique: 0, early_stop: false } }, "acp"), createAgent: f.factory });
       expect(f.requests.find((r) => r.name === "a-research")).toMatchObject({ provider: "claude", transport: "acp", subagents: true });
@@ -408,7 +408,7 @@ describe("runConsilium", () => {
       const apart = f.agents.get("a-research")!;
       expect(apart.prompts).toHaveLength(1);
       expect(apart.prompts[0]).toContain('subagent_type "researcher"');
-      // One method for every provider; Claude only adds its research team.
+      // One method over every transport; ACP only adds the research team.
       for (const p of [apart.prompts[0]!, f.agents.get("b")!.prompts[0]!]) {
         expect(p).toContain("## 1. Decompose the question");
         expect(p).toContain("### Cited findings");
@@ -418,7 +418,7 @@ describe("runConsilium", () => {
       const a = f.agents.get("a")!.prompts;
       expect(a[0]).toContain("<dossier>\nFindings of a.\n</dossier>");
       expect(a[0]).not.toContain("Deep Research phase: a thorough");
-      // Gemini researches in its own discussion session, without subagents.
+      // Over headless the research stays in the discussion session, without subagents.
       expect(f.agents.get("b")!.prompts[0]).not.toContain("subagent_type");
       expect(f.agents.get("b")!.prompts[1]).toContain("dossier you wrote in your previous turn");
     });
@@ -442,14 +442,14 @@ describe("runConsilium", () => {
 });
 
 describe("runConsilium attachments", () => {
-  it("passes PDFs and images only with each participant's first turn", async () => {
+  it("passes the materials only with each participant's first turn", async () => {
     const f = fakeFactory();
     const materials = [
       { path: "materials/a.pdf", source: "a.pdf", kind: "file" as const, bytes: 10 },
       { path: "materials/notes.md", source: "notes.md", kind: "file" as const, bytes: 10 },
     ];
     await runConsilium({ ...base, materials, panel: panel({ rounds: { critique: 1, early_stop: false } }), createAgent: f.factory });
-    for (const id of ["a", "b", "c"]) expect(f.agents.get(id)!.attachments).toEqual([["materials/a.pdf"], []]);
+    for (const id of ["a", "b", "c"]) expect(f.agents.get(id)!.attachments).toEqual([["materials/a.pdf", "materials/notes.md"], []]);
     expect(f.agents.get("moderator")!.attachments.every((a) => a.length === 0)).toBe(true);
   });
 });

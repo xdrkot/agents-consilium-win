@@ -3,31 +3,29 @@ import { readCodexLimits } from "../usage/codexLimits.js";
 import type { SessionManager } from "./sessions.js";
 import { latestRateLimits, type ProviderRateLimits } from "./usage.js";
 
-/** The reader of the current provider limits, with its one-minute cache of the slow direct answers. */
-export function limitsReader(opts: { sessions: () => SessionManager; liveLimits?: boolean }): (fresh?: boolean) => Promise<ProviderRateLimits[]> {
-  // codex app-server takes a few seconds to start: keep its answer for a minute, share one read.
-  let codexCache: { at: number; value: Promise<ProviderRateLimits | null> } | null = null;
-  const codexLimits = () => {
-    if (!codexCache || Date.now() - codexCache.at > 60_000) codexCache = { at: Date.now(), value: readCodexLimits() };
-    return codexCache.value;
-  };
-  let agyCache: { at: number; value: Promise<ProviderRateLimits | null> } | null = null;
-  const agyLimits = () => {
-    if (!agyCache || Date.now() - agyCache.at > 60_000) agyCache = { at: Date.now(), value: readAgyLimits() };
-    return agyCache.value;
-  };
+const KEEP_MS = 60_000;
 
-  /**
-   * The newest limits of every provider: Claude from its latest session, Gemini and GPT asked
-   * directly. `fresh` skips the one-minute cache (a session's start and end).
-   */
-  const currentLimits = async (fresh = false): Promise<ProviderRateLimits[]> => {
-    if (fresh) codexCache = agyCache = null;
-    const rateLimits = latestRateLimits(await opts.sessions().recentResults(5));
-    const live = opts.liveLimits ? (await Promise.all([codexLimits(), agyLimits()])).filter((l) => l !== null) : [];
-    for (const l of live) rateLimits.splice(0, rateLimits.length, ...rateLimits.filter((r) => r.provider !== l.provider), l);
-    return rateLimits;
+/**
+ * The reader of the plans' limits. Claude Code reports them while it works, so its newest session
+ * knows best; Codex and Antigravity are asked directly, which costs nothing but takes seconds, so
+ * their answer is kept for a minute. `fresh` skips that (a session's start and end).
+ */
+export function limitsReader(opts: { sessions: () => SessionManager; live?: boolean }): (fresh?: boolean) => Promise<ProviderRateLimits[]> {
+  const kept = new Map<() => Promise<ProviderRateLimits | null>, { at: number; value: Promise<ProviderRateLimits | null> }>();
+  const ask = (read: () => Promise<ProviderRateLimits | null>) => {
+    const hit = kept.get(read);
+    if (hit && Date.now() - hit.at <= KEEP_MS) return hit.value;
+    const value = read().catch(() => null);
+    kept.set(read, { at: Date.now(), value });
+    return value;
   };
-
-  return currentLimits;
+  return async (fresh = false) => {
+    if (fresh) kept.clear();
+    const [reported, ...live] = await Promise.all([
+      opts.sessions().recentResults(5).then(latestRateLimits),
+      ...(opts.live ? [ask(readAgyLimits), ask(readCodexLimits)] : []),
+    ]);
+    const known = live.filter((l) => l !== null);
+    return [...reported.filter((r) => !known.some((l) => l.provider === r.provider)), ...known];
+  };
 }

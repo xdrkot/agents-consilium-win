@@ -1,6 +1,5 @@
 import { environmentReady } from "../process/environment.js";
-import { runProcess } from "../process/runner.js";
-import { subscriptionEnv } from "../agents/providers.js";
+import { gemini } from "../agents/antigravity.js";
 import type { ProviderRateLimits, RateLimitWindow } from "../server/usage.js";
 
 interface AgyBucket {
@@ -17,10 +16,7 @@ interface AgyBucket {
  */
 export async function readAgyLimits(timeoutMs = 15_000): Promise<ProviderRateLimits | null> {
   await environmentReady();
-  const run = await runProcess("agy", ["usage", "--json"], {
-    timeoutMs,
-    env: subscriptionEnv({ AGY_CLI_DISABLE_AUTO_UPDATE: "1" }),
-  });
+  const run = await gemini.run(["usage", "--json"], { timeoutMs });
   if (!run.ok) return null;
   try {
     return agyLimitsFrom(JSON.parse(run.stdout));

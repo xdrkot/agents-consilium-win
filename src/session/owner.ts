@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { replaceFile } from "../storage/json-file.js";
 
 /** owner.json in a session's folder: the process that runs it now. Its modification time is the heartbeat. */
 export const OWNER_FILE = "owner.json";
@@ -63,7 +64,7 @@ export async function claimSession(dir: string): Promise<Claim | null> {
       const tmp = `${file}.${me.id}.tmp`;
       await writeFile(tmp, JSON.stringify(me));
       held.add(me.id);
-      await rename(tmp, file);
+      await replaceFile(tmp, file);
       return hold(file, me);
     } finally {
       await rm(turn, { force: true });

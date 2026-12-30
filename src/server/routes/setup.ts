@@ -3,13 +3,13 @@ import path from "node:path";
 import { z } from "zod";
 import type { ProviderId } from "../../agents/providers.js";
 import { BUILTIN_DIR, deleteUserRole, presetSource, saveUserRole, USER_DIR } from "../../config/load.js";
-import { type RouteRequest, type ServerContext, unreadableConnections } from "../context.js";
+import type { RouteRequest, ServerContext } from "../context.js";
 import { HttpError, readJson, sendJson } from "../http.js";
-import { mcpBridgePath } from "../paths.js";
-import { ConnectionSchema, RoleBodySchema, SetupSchema } from "../schemas.js";
+import { mcpBridge } from "../paths.js";
+import { RoleBodySchema, SetupSchema } from "../schemas.js";
 import { UploadStore } from "../uploads.js";
 import { expireWindows } from "../usage.js";
-import { ALL_PROVIDERS, checkAgents, clearModelsCache, listModels, nodeVersion, readSettings, verifyKey, writeSettings } from "../../setup/setup.js";
+import { ALL_PROVIDERS, checkAgents, listModels, readSettings, writeSettings } from "../../setup/setup.js";
 import { summarizeLedger } from "../../usage/ledger.js";
 
 /** GET /api/usage */
@@ -17,7 +17,7 @@ export async function handleUsage(ctx: ServerContext, { res }: RouteRequest): Pr
   const { ledger, currentLimits } = ctx;
   const month = new Date().toISOString().slice(0, 7);
   const rows = ledger ? await summarizeLedger(ledger, month) : [];
-  // Gemini (agy) and GPT (codex) are asked directly; Claude reports its limits during a session.
+  // Claude reports its limits during a session; Codex and Antigravity are asked directly.
   const rateLimits = await currentLimits();
   return sendJson(res, 200, { month, providers: rows, rateLimits: rateLimits.map((l) => expireWindows(l)) });
 }
@@ -35,57 +35,30 @@ export async function handleUploads(ctx: ServerContext, { req, res, url, parts }
   throw new HttpError(405, "method not allowed");
 }
 
-/** GET /api/models?provider=gemini: models the agent offers over ACP (opens a session, no prompt) */
+/** GET /api/models?provider=claude: models the agent offers over ACP (opens a session, no prompt) */
 export async function handleModels(ctx: ServerContext, { res, url }: RouteRequest): Promise<void> {
-  const { opts, store } = ctx;
+  const { opts } = ctx;
   const provider = url.searchParams.get("provider") ?? "";
   if (!(ALL_PROVIDERS as string[]).includes(provider)) throw new HttpError(400, "unknown provider");
-  return sendJson(res, 200, await (opts.listModels ?? ((p: ProviderId) => listModels(p, store)))(provider as ProviderId));
+  return sendJson(res, 200, await (opts.listModels ?? listModels)(provider as ProviderId));
 }
 
-/** PUT /api/connections/claude {mode?, key?, removeKey?}: subscription or API key per provider. The key itself is never sent back; GET /api/setup reports only its source and last 4 characters. */
-export async function handleConnections(ctx: ServerContext, { req, res, parts }: RouteRequest): Promise<void> {
-  const { store } = ctx;
-  const provider = parts[2]!;
-  if (!(ALL_PROVIDERS as string[]).includes(provider)) throw new HttpError(404, "unknown provider");
-  const id = provider as ProviderId;
-  if (req.method === "PUT") {
-    const body = ConnectionSchema.safeParse(await readJson(req));
-    if (!body.success) throw new HttpError(400, z.prettifyError(body.error));
-    const { mode, key, removeKey } = body.data;
-    if (key !== undefined) {
-      const check = await verifyKey(id, store, key);
-      if (check.rejected) throw new HttpError(400, check.error ?? "key rejected");
-      await store.saveKey(id, key);
-    }
-    if (removeKey) await store.removeKey(id);
-    if (mode) await store.setMode(id, mode);
-    clearModelsCache(id);
-    const [agent] = await checkAgents({ login: false, only: [id], store });
-    return sendJson(res, 200, agent);
-  }
-  throw new HttpError(405, "method not allowed");
-}
-
-/** GET /api/setup?check=login&only=gemini; POST /api/setup {onboarded, sessionsDir} */
+/** GET /api/setup?check=login&only=claude; POST /api/setup {onboarded, sessionsDir} */
 export async function handleSetup(ctx: ServerContext, { req, res, url }: RouteRequest): Promise<void> {
-  const { opts, sessions, evals, store, settingsFile } = ctx;
+  const { opts, sessions, evals, settingsFile } = ctx;
   if (req.method === "GET") {
     const only = (url.searchParams.get("only") ?? "").split(",").filter((p): p is ProviderId => (ALL_PROVIDERS as string[]).includes(p));
-    const [agents, node, settings] = await Promise.all([
-      checkAgents({ login: url.searchParams.get("check") === "login", only, store }),
-      nodeVersion(),
+    const [agents, settings] = await Promise.all([
+      checkAgents({ login: url.searchParams.get("check") === "login", only }),
       readSettings(settingsFile),
     ]);
     return sendJson(res, 200, {
       agents,
-      node,
       onboarded: settings.onboarded === true,
       sessionsDir: sessions.sessionsDir,
       allowAgents: settings.allowAgents === true,
-      agentBridge: opts.agentToken !== undefined ? { command: mcpBridgePath() } : null,
+      agentBridge: opts.agentToken !== undefined ? mcpBridge() : null,
       sessionsDirChangeable: opts.sessionsDirChangeable === true,
-      ...(await unreadableConnections(store)),
     });
   }
   if (req.method === "POST") {

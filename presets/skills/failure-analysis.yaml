@@ -1,6 +1,5 @@
 id: failure-analysis
 phases: [opening]
-providers: [gemini]
 roles: [skeptic, risk-analyst]
 text: |
   # Failure analysis

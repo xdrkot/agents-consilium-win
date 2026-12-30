@@ -8,9 +8,9 @@
 
 ## Reference
 
-- [Full reference](GUIDE.md): agent isolation, API keys, the macOS app, the command line, MCP, panels, the server API, the site and releases.
-- [Running and building from source](BUILD.md): web UI, your own `.dmg`, command line, development.
-- [Signing and notarization](signing.md): Developer ID, notarization, CI secrets, releasing.
+- [Full reference](GUIDE.md): agent isolation, the desktop app, the command line, MCP, panels, the server API.
+- [Running and building from source](BUILD.md): web UI, desktop packages, command line, development.
+- [Signing and notarization](signing.md): Developer ID and notarization on macOS.
 
 ## For developers
 

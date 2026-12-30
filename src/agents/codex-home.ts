@@ -1,58 +1,60 @@
-import { copyFile, lstat, mkdir, readlink, rm, stat, symlink } from "node:fs/promises";
+import { copyFile, link, lstat, mkdir, readFile, readlink, rm, stat, symlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { oneAtATime, writeFileAtomic } from "../storage/json-file.js";
 
 /**
- * A separate CODEX_HOME for consilium runs.
+ * A separate CODEX_HOME for consilium runs, with Consilium's own config.toml and a link to the
+ * person's `auth.json`.
  *
- * Codex loads `$CODEX_HOME/AGENTS.md` into every session, and no setting turns that off. The
- * GPT seat would then carry the user's personal instructions while the others do not. So
- * Consilium runs Codex with its own home that holds only a link to the user's `auth.json`:
- * - Codex follows a symlinked auth.json when it refreshes tokens (resolve_auth_file in
- *   codex-rs/login/src/auth/storage_file.rs), so the user's own login stays current.
- * - The user's config.toml (MCP servers, profiles, default model) stays out as well.
- * - Codex writes consilium sessions and logs here, not into the user's Codex history.
- *
- * A login kept in the system keyring is stored under a key derived from the CODEX_HOME path,
- * so it cannot be shared this way: then Consilium keeps the user's CODEX_HOME.
+ * Codex loads `$CODEX_HOME/AGENTS.md`, MCP servers, plugins and the default model from its home, so
+ * with the person's own one the GPT seat would carry instructions and tools the others lack, and
+ * could start on a model that their plan does not have. Consilium's sessions also stay out of the
+ * person's Codex history. The login is linked, not copied: Codex renews its tokens in one place.
  */
-
-export interface CodexHome {
-  /** CODEX_HOME to start Codex with. */
-  dir: string;
-  /** True when it is Consilium's own home; false when the user's had to be kept. */
-  isolated: boolean;
-  /** Why the user's home was kept. */
-  reason?: string;
-}
 
 export function userCodexHome(env: NodeJS.ProcessEnv = process.env, home: string = os.homedir()): string {
   return env.CODEX_HOME || path.join(home, ".codex");
 }
 
 export function consiliumCodexHome(env: NodeJS.ProcessEnv = process.env, home: string = os.homedir()): string {
-  const configDir = env.CONSILIUM_CONFIG_DIR ?? path.join(home, ".config", "consilium");
-  return path.join(configDir, "codex-home");
+  return path.join(env.CONSILIUM_CONFIG_DIR ?? path.join(home, ".config", "consilium"), "codex-home");
 }
 
-/** Creates (or repairs) Consilium's Codex home and returns which home to use. */
-export async function prepareCodexHome(env: NodeJS.ProcessEnv = process.env, home: string = os.homedir()): Promise<CodexHome> {
-  const user = userCodexHome(env, home);
-  const auth = path.join(user, "auth.json");
-  const authInfo = await stat(auth).catch(() => null);
-  if (!authInfo?.isFile()) {
-    return { dir: user, isolated: false, reason: `no ${auth}: the login is in the keyring or missing, so ${path.join(user, "AGENTS.md")} still reaches GPT` };
+/** Creates (or repairs) Consilium's Codex home with this config and returns its path. */
+export function prepareCodexHome(config: string, env: NodeJS.ProcessEnv = process.env, home: string = os.homedir(), linkFile: typeof symlink = symlink): Promise<string> {
+  const auth = path.join(path.resolve(userCodexHome(env, home)), "auth.json");
+  const dir = path.resolve(consiliumCodexHome(env, home));
+  // Several seats start at once.
+  return oneAtATime(dir, async () => {
+    if (path.dirname(auth) === dir) throw new Error("CODEX_HOME points at Consilium's own Codex folder: set it to the one you sign in with");
+    const login = await stat(auth).catch(() => null);
+    if (!login?.isFile()) throw new Error(`Codex is not signed in, or keeps the login outside ${auth}: run \`codex login\` (with cli_auth_credentials_store = "file" if you changed that setting)`);
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await linkLogin(auth, path.join(dir, "auth.json"), linkFile);
+    const file = path.join(dir, "config.toml");
+    if ((await readFile(file, "utf8").catch(() => null)) !== config) await writeFileAtomic(file, config);
+    return dir;
+  });
+}
+
+async function linkLogin(auth: string, own: string, linkFile: typeof symlink): Promise<void> {
+  const current = await lstat(own).catch(() => null);
+  if (current?.isSymbolicLink() && path.resolve(await readlink(own)) === auth) return;
+  if (current?.isFile()) {
+    const login = await stat(auth);
+    // The same file under two names (a hard link).
+    if (login.ino === current.ino && login.dev === current.dev) return;
+    // A Codex that replaced the link instead of writing through it left the newest tokens here:
+    // give them back to the person's login first.
+    if (current.mtimeMs > login.mtimeMs) await copyFile(own, auth);
   }
-  const dir = consiliumCodexHome(env, home);
-  if (path.resolve(dir) === path.resolve(user)) return { dir: user, isolated: false, reason: "CODEX_HOME already points at Consilium's folder" };
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  const link = path.join(dir, "auth.json");
-  const current = await lstat(link).catch(() => null);
-  if (current?.isSymbolicLink() && (await readlink(link)) === auth) return { dir, isolated: true };
-  // A plain file here means a Codex that replaced the link instead of following it. If it is
-  // newer, it holds the latest (rotated) tokens: give them back to the user's login first.
-  if (current?.isFile() && current.mtimeMs > authInfo.mtimeMs) await copyFile(link, auth);
-  if (current) await rm(link, { force: true });
-  await symlink(auth, link);
-  return { dir, isolated: true };
+  if (current) await rm(own, { force: true });
+  try {
+    await linkFile(auth, own);
+  } catch (e) {
+    // Windows allows symbolic links only to administrators and in Developer Mode; a hard link needs neither.
+    if ((e as NodeJS.ErrnoException).code !== "EPERM") throw e;
+    await link(auth, own);
+  }
 }

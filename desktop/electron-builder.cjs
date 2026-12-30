@@ -30,4 +30,5 @@ const mac = signed
     }
   : { ...build.mac, notarize: false };
 
-module.exports = { ...build, mac };
+// No "publish": without it electron-builder guesses one from the git remote, and the app would update itself from there.
+module.exports = { ...build, mac, publish: null };

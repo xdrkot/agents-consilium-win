@@ -117,22 +117,24 @@ describe("the difference between two reports", () => {
 });
 
 it("finds where a session's materials came from", () => {
-  const at = (p: string, source: string) => ({ path: path.join("materials", p), source });
+  const at = (p: string, source: string) => ({ path: `materials/${p}`, source });
+  // Sources are this system's own paths; the paths inside a session always have `/`.
+  const own = (p: string) => path.normalize(p);
   expect(
-    materialInputs("/s/one", [
-      at("a.md", "/home/a.md"),
-      at("docs-2/x/b.md", "/home/docs/x/b.md"),
-      at("docs-2/c.md", "/home/docs/c.md"),
+    materialInputs(own("/s/one"), [
+      at("a.md", own("/home/a.md")),
+      at("docs-2/x/b.md", own("/home/docs/x/b.md")),
+      at("docs-2/c.md", own("/home/docs/c.md")),
       at("url-1-example.md", "https://example.com/a"),
       at("up.pdf", "up.pdf"),
-      at("pics/1.png", "pics/1.png"),
+      at("pics/1.png", own("pics/1.png")),
       at("previous-sessions/2026-old.md", "Попередня сесія: q"),
       at("project/app/PACK.md", "x"),
     ]),
   ).toEqual({
-    files: ["/home/a.md", "/home/docs"],
+    files: [own("/home/a.md"), own("/home/docs")],
     urls: ["https://example.com/a"],
-    uploaded: [{ path: "/s/one/materials/up.pdf", label: "up.pdf" }, { path: "/s/one/materials/pics", label: "pics" }],
+    uploaded: [{ path: own("/s/one/materials/up.pdf"), label: "up.pdf" }, { path: own("/s/one/materials/pics"), label: "pics" }],
     previous: ["2026-old"],
   });
 });

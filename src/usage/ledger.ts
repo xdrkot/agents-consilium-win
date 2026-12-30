@@ -13,9 +13,8 @@ export interface LedgerEntry {
 }
 
 /**
- * Local usage log. Subscriptions do not expose remaining limits to the CLIs,
- * so we count turns and time per provider; the exact remaining quota is only
- * visible in each provider's account settings.
+ * Local usage log: turns and time per session. The exact remaining quota is only visible in the
+ * Claude account settings.
  */
 export async function appendLedger(file: string, session: string, result: ConsiliumResult): Promise<void> {
   const agg = new Map<string, LedgerEntry>();

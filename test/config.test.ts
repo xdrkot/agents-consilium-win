@@ -33,10 +33,10 @@ describe("config", () => {
   it("rejects unknown roles and duplicate ids", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "consilium-cfg-"));
     const dup = path.join(dir, "dup.yaml");
-    await writeFile(dup, "name: d\nmoderator: { provider: claude }\nparticipants:\n  - { id: a, provider: claude, role: analyst }\n  - { id: a, provider: gemini, role: skeptic }\n");
+    await writeFile(dup, "name: d\nmoderator: { provider: claude }\nparticipants:\n  - { id: a, provider: claude, role: analyst }\n  - { id: a, provider: claude, model: opus, role: skeptic }\n");
     await expect(loadPanel(dup, { builtin: BUILTIN_DIR, user: dir })).rejects.toThrow(/duplicate/);
     const unk = path.join(dir, "unk.yaml");
-    await writeFile(unk, "name: u\nmoderator: { provider: claude }\nparticipants:\n  - { id: a, provider: claude, role: nobody }\n  - { id: b, provider: gemini, role: skeptic }\n");
+    await writeFile(unk, "name: u\nmoderator: { provider: claude }\nparticipants:\n  - { id: a, provider: claude, role: nobody }\n  - { id: b, provider: claude, model: opus, role: skeptic }\n");
     await expect(loadPanel(unk, { builtin: BUILTIN_DIR, user: dir })).rejects.toThrow(/role 'nobody' not found/);
   });
 });

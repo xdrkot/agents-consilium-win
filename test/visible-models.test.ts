@@ -10,8 +10,8 @@ const models = [
 ];
 
 describe("visibleModels", () => {
-  it("hides agy orchestrator models for Gemini", () => {
-    expect(visibleModels("gemini", models, "gemini-4-carbon").map((m) => m.id)).toEqual(["gemini-4-carbon", "claude-opus-5-5"]);
+  it("leaves a Gemini seat only Gemini models, without the ones that hand work to subagents", () => {
+    expect(visibleModels("gemini", models, "gemini-4-carbon").map((m) => m.id)).toEqual(["gemini-4-carbon"]);
   });
 
   it("keeps the current model even if it is an orchestrator", () => {

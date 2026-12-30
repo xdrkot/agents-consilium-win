@@ -3,12 +3,6 @@ import { DepthSchema, ModeratorSchema, ParticipantSchema, ProviderIdSchema, Role
 import { ColumnChoiceSchema } from "../eval/types.js";
 import { isDay } from "../session/decision-dates.js";
 
-export const ConnectionSchema = z.object({
-  mode: z.enum(["subscription", "api"]).optional(),
-  key: z.string().trim().min(8).max(512).regex(/^\S+$/, "a key has no spaces").optional(),
-  removeKey: z.boolean().optional(),
-});
-
 export const ScheduleSchema = z
   .object({
     every: z.enum(["10min", "day", "week", "month"]),
@@ -148,7 +142,7 @@ export const AgentSessionSchema = z.object({
   space: z.string().min(1).max(4096).optional(),
   /** The agent's working folder: a session started inside a space's project belongs to that space. */
   cwd: z.string().min(1).max(4096).optional(),
-  /** Name of the calling agent, shown in the app: "Claude Code", "Codex". */
+  /** Name of the calling agent, shown in the app: "Claude Code". */
   client: z.string().trim().min(1).max(60).optional(),
   /** Scripted demo agents: no subscription use (for trying the bridge out). */
   demo: z.boolean().optional(),

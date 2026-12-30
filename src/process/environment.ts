@@ -2,7 +2,7 @@ let ready: Promise<void> = Promise.resolve();
 
 /**
  * Holds every CLI and agent start until `loading` settles. The desktop app opens its window while
- * the user's login shell is still telling it the PATH and the API key variables.
+ * the user's login shell is still telling it the PATH.
  */
 export function holdUntilLoaded(loading: Promise<unknown>): void {
   ready = loading.then(
