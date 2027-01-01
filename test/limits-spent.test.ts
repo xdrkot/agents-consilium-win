@@ -53,8 +53,9 @@ describe("SessionManager limits", () => {
     const limits = async () => {
       const percent = reads++ === 0 ? 10 : 25;
       return [
-        { provider: "gemini", at: new Date().toISOString(), fiveHour: { percent } },
-        { provider: "gpt", at: new Date().toISOString(), fiveHour: { percent: 50 } },
+        { provider: "claude", at: new Date().toISOString(), fiveHour: { percent } },
+        // Something that took no part in the consilium.
+        { provider: "other", at: new Date().toISOString(), fiveHour: { percent: 50 } },
       ];
     };
     const sessions = new SessionManager({ sessionsDir: path.join(root, "s"), createAgent: fakeFactory().factory, ledger: null, configDirs: { builtin: BUILTIN_DIR, user: path.join(root, "u") }, limits });
@@ -65,6 +66,6 @@ describe("SessionManager limits", () => {
       detail = await sessions.get(id);
     }
     expect(detail?.status).toBe("done");
-    expect(detail?.limitsSpent).toEqual([{ provider: "gemini", fiveHour: { points: 15 } }]);
+    expect(detail?.limitsSpent).toEqual([{ provider: "claude", fiveHour: { points: 15 } }]);
   });
 });

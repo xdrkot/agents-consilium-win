@@ -1,7 +1,7 @@
 import { useRef } from "preact/hooks";
 import { t } from "../i18n";
 import { pt } from "../i18n/presets";
-import { providerLine, seatTitle } from "../model";
+import { fallbackName, seatTitle } from "../model";
 import { numbered } from "../seats";
 import { seatColors } from "../../../src/session/seat-colors.js";
 import { type LineupSeat, panelGroups, withoutSeat, withSeat } from "../lineup";
@@ -107,7 +107,7 @@ export function PanelMenu({
         <SeatAvatar role="moderator" size={36} />
         <div class="who">
           <b>{t("Moderator")}</b>
-          <span title={panel.moderator.fallback ? t("Fallback: {who}", { who: providerLine(panel.moderator.fallback) }) : undefined}>{t("does not vote, writes the report")}</span>
+          <span title={panel.moderator.fallback ? t("Fallback: {who}", { who: fallbackName(panel.moderator.fallback) }) : undefined}>{t("does not vote, writes the report")}</span>
         </div>
         <ModelSelect provider={panel.moderator.provider} preset={panel.moderator.model} value={models["@moderator"] ?? ""} onChange={(v) => onModel("@moderator", v)} label={t("Moderator model")} />
         <span class="seat-gap" aria-hidden="true" />

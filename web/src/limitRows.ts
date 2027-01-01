@@ -15,20 +15,23 @@ export interface Limit {
 
 export const LIMIT_COLORS: Record<string, string> = { claude: "var(--seat-1)", gemini: "var(--seat-2)", gpt: "var(--seat-3)" };
 
+/** Claude always; the optional agents once they report a limit or have worked this month. */
 export function limitsOf(usage: Usage | null): Limit[] {
-  return PROVIDERS.map((p) => {
+  const shown = PROVIDERS.filter((p) => p === "claude" || usage?.rateLimits.some((r) => r.provider === p) || usage?.providers.some((r) => r.provider === p));
+  return shown.map((p) => {
     const l = usage?.rateLimits.find((r) => r.provider === p);
-    const lim = l?.fiveHour ?? l?.sevenDay;
+    const lim = l?.fiveHour ?? l?.sevenDay ?? l?.month;
     const row = usage?.providers.find((r) => r.provider === p);
-    const resets = lim?.resetsAt ? new Date(lim.resetsAt).toLocaleString(locale(), { weekday: "short", hour: "2-digit", minute: "2-digit" }) : null;
+    const resets = lim?.resetsAt ? new Date(lim.resetsAt).toLocaleString(locale(), l?.fiveHour ?? l?.sevenDay ? { weekday: "short", hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short" }) : null;
     const parts = [
-      lim ? (l?.fiveHour ? t("5-hour limit: {p}%", { p: lim.percent }) : t("weekly limit: {p}%", { p: lim.percent })) : t("remaining limit unknown"),
+      l?.plan === "free" ? t("free plan") : "",
+      lim ? (l?.fiveHour ? t("5-hour limit: {p}%", { p: lim.percent }) : l?.sevenDay ? t("weekly limit: {p}%", { p: lim.percent }) : t("30-day limit: {p}%", { p: lim.percent })) : t("remaining limit unknown"),
       l?.fiveHour && l.sevenDay ? t("week {p}%", { p: l.sevenDay.percent }) : "",
       resets ? t("resets {when}", { when: resets }) : "",
       // Claude reports limits only during a consilium, so its figure can be old.
       l && Date.now() - Date.parse(l.at) > 10 * 60_000 ? t("as of {when}", { when: new Date(l.at).toLocaleString(locale(), { weekday: "short", hour: "2-digit", minute: "2-digit" }) }) : "",
       row ? t("this month {s} sess., {t} answers, ~{m} min", { s: row.sessions, t: row.turns, m: row.minutes }) : t("not used this month"),
     ].filter(Boolean);
-    return { provider: p, percent: lim ? lim.percent : null, window: l?.fiveHour ? t("5 h") : t("week"), note: `${PROVIDER_NAMES[p]}: ${parts.join(" · ")}`, details: parts.join(" · ") };
+    return { provider: p, percent: lim ? lim.percent : null, window: l?.fiveHour ? t("5 h") : l?.sevenDay ? t("week") : l?.month ? t("30 days") : t("week"), note: `${PROVIDER_NAMES[p]}: ${parts.join(" · ")}`, details: parts.join(" · ") };
   });
 }

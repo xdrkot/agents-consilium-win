@@ -3,7 +3,7 @@ import path from "node:path";
 import type { AgentFactory } from "../agents/factory.js";
 import { checkScenario, ConfigError, loadPanel, loadRole, loadScenario, USER_DIR, type ConfigDirs } from "../config/load.js";
 import { PanelSchema, type Depth, type Panel, type ParticipantSpec, type Role, type Scenario } from "../config/schema.js";
-import { prepareMaterials, type Material } from "../materials/materials.js";
+import { materialPath, prepareMaterials, type Material } from "../materials/materials.js";
 import { ownTurns, runConsilium, type BranchOrigin, type ConsiliumResult, type ProgressEvent, type RunOptions, type StopControl } from "../orchestrator/orchestrator.js";
 import type { ProjectIndex } from "../project/indexer.js";
 import { buildPack, type ProjectPack } from "../project/pack.js";
@@ -158,7 +158,7 @@ async function fillSession(req: SessionRequest, dir: string, { panel, roles, sce
     for (const p of req.previous) {
       const dest = path.join(prevDir, `${p.id}.md`);
       await copyFile(p.report, dest);
-      materials.push({ path: path.relative(dir, dest), source: `Попередня сесія: ${p.question}`, kind: "file", bytes: (await stat(dest)).size });
+      materials.push({ path: materialPath(dir, dest), source: `Попередня сесія: ${p.question}`, kind: "file", bytes: (await stat(dest)).size });
     }
   }
   const packs: ProjectPack[] = [];

@@ -1,0 +1,6 @@
+# Same line endings on every system: shell scripts and prompt files break with CRLF.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.webp binary
+*.png binary
+*.woff2 binary

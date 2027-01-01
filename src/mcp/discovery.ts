@@ -1,6 +1,7 @@
-import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { USER_DIR } from "../config/load.js";
+import { replaceFile } from "../storage/json-file.js";
 
 /**
  * Where a running Consilium (the desktop app or `consilium serve`) tells outside agents how to
@@ -22,7 +23,7 @@ export async function writeAgentApi(info: AgentApiInfo, file = AGENT_API_FILE): 
   const tmp = `${file}.${process.pid}.tmp`;
   await writeFile(tmp, JSON.stringify(info) + "\n", { mode: 0o600 });
   await chmod(tmp, 0o600);
-  await rename(tmp, file);
+  await replaceFile(tmp, file);
 }
 
 /** The file, if it names a process that is still alive. */

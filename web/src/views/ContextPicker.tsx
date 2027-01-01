@@ -2,6 +2,7 @@ import { useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { host } from "../host";
 import { t, tn } from "../i18n";
+import { isPath } from "../system";
 
 /** What the browser hands over: either bytes to upload, or (desktop shell, typed text) a path or URL. */
 export interface ContextItem {
@@ -25,7 +26,6 @@ export interface ContextState {
 const MAX_BYTES = 50 * 1024 * 1024;
 const SKIP = new Set([".git", "node_modules", ".venv", "__pycache__", ".DS_Store", "dist", "build"]);
 const isUrl = (v: string) => /^https?:\/\/\S+$/i.test(v);
-const isPath = (v: string) => /^(\/|~\/|[a-zA-Z]:[\\/]|\\\\)/.test(v);
 
 interface Picked {
   rel: string;

@@ -19,14 +19,14 @@ const panel = PanelSchema.parse({
   moderator: { provider: "claude" },
   participants: [
     { id: "a", provider: "claude", model: "sonnet", role: "analyst" },
-    { id: "b", provider: "gemini", role: "skeptic" },
+    { id: "b", provider: "claude", model: "opus", role: "skeptic" },
   ],
 });
 
 describe("report and ledger", () => {
   it("renders metadata, the moderator report and final positions", async () => {
     const f = fakeFactory({ b: () => ({ error: { kind: "auth", message: "expired" } }) });
-    const p2 = PanelSchema.parse({ ...panel, participants: [...panel.participants, { id: "c", provider: "gemini", role: "skeptic" }] });
+    const p2 = PanelSchema.parse({ ...panel, participants: [...panel.participants, { id: "c", provider: "claude", model: "opus", role: "skeptic" }] });
     const result = await runConsilium({ question: "Питання?", panel: p2, roles, materials: [], workdir: "/tmp", createAgent: f.factory, retryDelaysMs: [0] });
     const md = renderReport({ question: "Питання?", panel: p2, materials: [], result });
     expect(md).toContain("# Консиліум: Short title");
@@ -41,11 +41,11 @@ describe("report and ledger", () => {
   it("names the models that answered, also for sessions saved before they were recorded", async () => {
     const result = await runConsilium({ question: "Q?", panel, roles, materials: [], workdir: "/tmp", createAgent: fakeFactory().factory });
     result.seats[0]!.usedModel = "claude-sonnet-5-5";
-    result.seats[1]!.usedModel = "gemini-4-neon";
+    result.seats[1]!.usedModel = "claude-opus-5-6";
     result.moderator.usedModel = "claude-opus-5-5";
     const md = renderReport({ question: "Q?", panel, materials: [], result });
     expect(md).toContain("Claude (claude-sonnet-5-5)");
-    expect(md).toContain("Gemini (gemini-4-neon)");
+    expect(md).toContain("Claude (claude-opus-5-6)");
     expect(md).toContain("- Модератор: Claude (claude-opus-5-5)");
 
     delete result.moderator.usedModel;
@@ -61,7 +61,7 @@ describe("report and ledger", () => {
     expect(renderReport({ question: "Q", panel, materials: [], result })).toContain("## Підсумку немає");
   });
 
-  it("aggregates usage per provider", async () => {
+  it("aggregates usage per seat and session", async () => {
     const f = fakeFactory();
     const result = await runConsilium({ question: "Q", panel, roles, materials: [], workdir: "/tmp", createAgent: f.factory });
     const file = path.join(await mkdtemp(path.join(os.tmpdir(), "consilium-ledger-")), "ledger.jsonl");
@@ -71,6 +71,6 @@ describe("report and ledger", () => {
     const rows = await summarizeLedger(file, result.finishedAt.slice(0, 7));
     const claude = rows.find((r) => r.provider === "claude")!;
     expect(claude.sessions).toBe(2);
-    expect(claude.turns).toBe(2 * (2 + 2)); // seat a: 2 turns, moderator: title + synthesis
+    expect(claude.turns).toBe(2 * (2 + 2 + 2)); // seats a and b: 2 turns each, moderator: title + synthesis
   });
 });

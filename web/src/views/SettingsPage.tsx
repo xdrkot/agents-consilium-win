@@ -1,15 +1,16 @@
 import type { ComponentChildren } from "preact";
-import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { host } from "../host";
 import { setLang, t, useLang } from "../i18n";
+import { revealLabel } from "../system";
 import { LIMIT_COLORS, limitsOf } from "../limitRows";
 import { PROVIDER_NAMES } from "../model";
 import { goBack, href, navigate, parse, type SettingsSection } from "../router";
 import { setThemeMode, useThemeMode, type ThemeMode } from "../theme";
-import type { Meta, ProviderId, SetupStatus, Usage } from "../types";
+import type { Meta, SetupStatus, Usage } from "../types";
 import { Icon, type IconName } from "./icons";
-import { AgentAccess, Connections, UnreadableConnections, useSessionsFolder } from "./Onboarding";
+import { AgentAccess, AgentList, useSessionsFolder } from "./Onboarding";
 import { Skel } from "./Skeleton";
 import { Seg } from "./Seg";
 import { VoiceSettings } from "./VoiceSettings";
@@ -59,17 +60,16 @@ export function SettingsPage({ section: first = "general", onChanged }: { sectio
     document.title = `${current.label()} · ${t("Settings")}`;
   });
 
-  const merge = useCallback((next: SetupStatus) => setSetup((prev) => (prev ? { ...next, agents: prev.agents.map((a) => next.agents.find((n) => n.provider === a.provider) ?? a) } : next)), []);
   /** Something the main window shows changed too. */
   const changed = (next: SetupStatus) => {
-    merge(next);
+    setSetup(next);
     host.settingsChanged?.();
     onChanged?.();
   };
-  const check = async (only?: ProviderId[]) => {
+  const check = async () => {
     setChecking(true);
     try {
-      merge(await api.setup({ login: true, only }));
+      setSetup(await api.setup({ login: true }));
       setError(null);
     } catch (e) {
       setError((e as Error).message);
@@ -113,11 +113,7 @@ export function SettingsPage({ section: first = "general", onChanged }: { sectio
         {section === "limits" && <Limits />}
         {section === "agents" && setup && (
           <>
-            <h2>{t("Connections")}</h2>
-            {setup.unreadableConnections && <UnreadableConnections file={setup.unreadableConnections} />}
-            <div class="set-card">
-              <Connections agents={setup.agents} checking={checking} onCheck={(p) => check([p])} onStatus={merge} onAgent={(a) => changed({ ...setup, agents: [a], unreadableConnections: undefined })} />
-            </div>
+            <AgentList agents={setup.agents} checking={checking ? "login" : null} onCheck={check} onStatus={changed} />
             <div class="set-foot">
               <p class="hint">{t("Agent permissions and installation open in the step-by-step setup.")}</p>
               <button type="button" class="btn ghost" onClick={() => openPage(href({ page: "welcome" }))}>
@@ -181,7 +177,7 @@ function General({ meta }: { meta: Meta | null }) {
           <label class="set-row">
             <span class="col-text">
               <span>{t("Open at login")}</span>
-              <span class="hint">{atLogin === "blocked" ? t("Allow Consilium in System Settings → General → Login Items.") : t("For consiliums on a schedule: while there are any, Consilium keeps working after you close the window.")}</span>
+              <span class="hint">{atLogin === "blocked" ? t("Allow Consilium in the system's list of startup apps.") : t("For consiliums on a schedule: while there are any, Consilium keeps working after you close the window.")}</span>
             </span>
             <input class="switch" type="checkbox" role="switch" checked={atLogin !== false} onChange={(e) => void host.setOpenAtLogin?.((e.target as HTMLInputElement).checked).then(setAtLogin, () => {})} />
           </label>
@@ -222,7 +218,7 @@ function Sessions({ setup, onChange }: { setup: SetupStatus; onChange: (s: Setup
         <Row label={t("Sessions folder")} hint={shown}>
           {host.revealSessionsDir && (
             <button type="button" class="btn ghost" onClick={() => void host.revealSessionsDir!()}>
-              {t("Show in Finder")}
+              {revealLabel()}
             </button>
           )}
           {change && (

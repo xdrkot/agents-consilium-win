@@ -6,11 +6,12 @@ import { lang } from "./index";
  */
 const EN: Record<string, string> = {
   // Panels
-  "Smoke (три провайдери)": "Smoke (three providers)",
+  "Smoke (три моделі)": "Smoke (three models)",
   "Адвокат диявола": "Devil's advocate",
   "Дебати": "Debate",
   "Економна панель": "Economy panel",
   "Експертна панель": "General panel",
+  "Мішана панель": "Mixed panel",
   "Панель експертів": "Expert panel",
   // Scenarios
   "Стандартний консиліум": "Standard consilium",

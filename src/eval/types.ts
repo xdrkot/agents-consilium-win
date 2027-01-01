@@ -36,7 +36,7 @@ export interface EvalCell {
   /** Checklist verdict: which `must` points were covered and which `must_not` errors were made. */
   must?: boolean[];
   must_not?: boolean[];
-  /** Provider of the agent that judged; absent when code compared the answers. */
+  /** Model that judged; absent when code compared the answers. */
   judge?: string;
   model?: string;
   durationMs?: number;

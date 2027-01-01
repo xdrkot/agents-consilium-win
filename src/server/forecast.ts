@@ -124,7 +124,7 @@ function useOf(r: ConsiliumResult, spent: LimitSpend[]): PastRun["use"] {
     const s = spent.find((x) => x?.provider === provider);
     // After a reset the points cover only a part of the run.
     const points = (w: LimitSpend["fiveHour"]) => (w && !w.reset && Number.isFinite(w.points) && w.points >= 0 ? w.points : undefined);
-    const use: PastUse = { fiveHour: points(s?.fiveHour), sevenDay: points(s?.sevenDay), weights: weightsOf(r, provider) };
+    const use: PastUse = { fiveHour: points(s?.fiveHour), sevenDay: points(s?.sevenDay), month: points(s?.month), weights: weightsOf(r, provider) };
     for (const k of Object.keys(use) as (keyof PastUse)[]) if (use[k] === undefined) delete use[k];
     out[provider] = use;
   }

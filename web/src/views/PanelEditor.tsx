@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api";
-import { PROVIDER_NAMES } from "../model";
+import { modelName, PROVIDER_NAMES } from "../model";
 import type { LineupSeat } from "../lineup";
 import type { Meta, MetaRole, ProviderId, ProviderModels } from "../types";
 import { Icon } from "./icons";
@@ -14,16 +14,17 @@ import { pt } from "../i18n/presets";
 import { lang, t } from "../i18n";
 import { VoiceField } from "./Dictation";
 
-export const PROVIDERS: ProviderId[] = ["claude", "gemini", "gpt"];
+/** Models a new seat can get; every plan has the first one. */
+const SEAT_MODELS = ["sonnet", "opus", "haiku"];
 export const MAX_SEATS = 6;
 
-/** A new seat: a role nobody holds yet, on the provider used least. */
+/** A new seat: a role nobody holds yet, on the Claude model used least. The free plans of the others are small, so the person adds those by choice. */
 export function newSeat(lineup: LineupSeat[], roles: MetaRole[]): LineupSeat {
   const held = new Set(lineup.map((s) => s.role));
   const role = roles.find((r) => !held.has(r.id))?.id ?? roles[0]?.id ?? "analyst";
-  const uses = (p: ProviderId) => lineup.filter((s) => s.provider === p).length;
-  const provider = [...PROVIDERS].sort((a, b) => uses(a) - uses(b))[0]!;
-  return { id: uniqueId(role, lineup), provider, role };
+  const uses = (m: string) => lineup.filter((s) => s.provider === "claude" && modelName(s.model) === modelName(m)).length;
+  const model = [...SEAT_MODELS].sort((a, b) => uses(a) - uses(b))[0]!;
+  return { id: uniqueId(role, lineup), provider: "claude", model, role };
 }
 
 export function uniqueId(base: string, lineup: LineupSeat[], self?: string): string {
@@ -35,9 +36,11 @@ export function uniqueId(base: string, lineup: LineupSeat[], self?: string): str
   return `${clean}-${n}`;
 }
 
+const PROVIDERS: ProviderId[] = ["claude", "gemini", "gpt"];
+
 /**
- * Provider and model in one picker, like "Claude · sonnet". Lists come from the agents over ACP,
- * loaded once per page; until a list arrives, the provider's default model is offered.
+ * Provider and model in one picker. Lists come from the agents over ACP, loaded once per page;
+ * until one arrives, the seat's own model and the provider's default are offered.
  */
 export function SeatModelSelect({ provider, model, onChange, label }: { provider: ProviderId; model?: string; onChange: (provider: ProviderId, model?: string) => void; label: string }) {
   const [lists, setLists] = useState<Partial<Record<ProviderId, ProviderModels>>>({});
@@ -48,18 +51,19 @@ export function SeatModelSelect({ provider, model, onChange, label }: { provider
       live = false;
     };
   }, []);
-  const value = `${provider}:${model ?? ""}`;
   const groups = PROVIDERS.map((p) => {
     const list = lists[p];
-    const name = PROVIDER_NAMES[p] ?? p;
-    const current = list?.current ? plainModelName(list.models.find((m) => m.id === list.current)?.name ?? list.current) : null;
-    const ids = new Set(list?.models.map((m) => m.id) ?? []);
+    const models = list?.models ?? [];
+    const current = list?.current ? plainModelName(models.find((m) => m.id === list.current)?.name ?? list.current) : null;
+    const own = p === provider ? model : undefined;
+    // A Claude model's name says whose it is; the others get their provider's name.
+    const named = (name: string) => (p === "claude" ? name : `${PROVIDER_NAMES[p]} · ${name}`);
     return {
-      label: name,
+      label: PROVIDER_NAMES[p]!,
       options: [
-        { value: `${p}:`, label: `${name} · ${current ?? t("default model")}` },
-        ...(p === provider && model && !ids.has(model) ? [{ value: `${p}:${model}`, label: `${name} · ${model}` }] : []),
-        ...(list?.models ?? []).filter((m) => m.id !== list?.current).map((m) => ({ value: `${p}:${m.id}`, label: `${name} · ${plainModelName(m.name)}`, title: m.description ?? m.name })),
+        { value: `${p}:`, label: named(current ?? t("default model")), ...(list?.error ? { title: list.error } : {}) },
+        ...(own && !models.some((m) => m.id === own) ? [{ value: `${p}:${own}`, label: named(modelName(own)) }] : []),
+        ...models.filter((m) => m.id !== list?.current).map((m) => ({ value: `${p}:${m.id}`, label: named(plainModelName(m.name)), title: m.description ?? m.name })),
       ],
     };
   });
@@ -67,7 +71,7 @@ export function SeatModelSelect({ provider, model, onChange, label }: { provider
     <span class="model-pick">
       <Dropdown
         label={label}
-        value={value}
+        value={`${provider}:${model === lists[provider]?.current ? "" : (model ?? "")}`}
         groups={groups}
         onChange={(v) => {
           const i = v.indexOf(":");

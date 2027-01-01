@@ -18,10 +18,10 @@ const roles = new Map<string, Role>([
 ]);
 const panel = PanelSchema.parse({
   name: "test",
-  moderator: { provider: "claude", fallback: "gpt" },
+  moderator: { provider: "claude", fallback: "haiku" },
   participants: [
     { id: "a", provider: "claude", role: "analyst" },
-    { id: "b", provider: "gemini", role: "skeptic" },
+    { id: "b", provider: "claude", model: "opus", role: "skeptic" },
   ],
   rounds: { critique: 1, early_stop: false },
 });
@@ -43,7 +43,7 @@ describe("asking a participant after the report", () => {
     const out = await askSeat({ ...base, seat: "b", ask: "When would you agree?", result, earlier: [], createAgent: f.factory });
     expect(out).toMatchObject({ answer: "Because of the risk.", resumed: true, sessionId: "b-session" });
     expect(f.requests).toHaveLength(1);
-    expect(f.requests[0]).toMatchObject({ name: "b", provider: "gemini", resumeSessionId: "b-session" });
+    expect(f.requests[0]).toMatchObject({ name: "b", model: "opus", resumeSessionId: "b-session" });
     const prompt = f.agents.get("b")!.prompts[0]!;
     expect(prompt).toContain("When would you agree?");
     expect(prompt).toContain("Report by moderator");
@@ -118,9 +118,9 @@ describe("asking a participant after the report", () => {
 
   it("estimates what one more turn costs from what the session used", async () => {
     const result = await consilium();
-    // Claude took two turns as "a" and two as the moderator (title and report).
-    const cost = turnCosts(result, [{ provider: "claude", fiveHour: { points: 8 } }, { provider: "gemini", fiveHour: { points: 6, reset: true } }]);
-    expect(cost).toEqual({ a: 2, moderator: 2 });
+    // Two turns each for "a", "b" and the moderator (title and report): six share the window.
+    expect(turnCosts(result, [{ provider: "claude", fiveHour: { points: 12 } }])).toEqual({ a: 2, b: 2, moderator: 2 });
+    expect(turnCosts(result, [{ provider: "claude", fiveHour: { points: 6, reset: true } }])).toEqual({});
   });
 });
 

@@ -28,7 +28,7 @@ import { t, useLang } from "./i18n";
 
 const SIDEBAR_KEY = "consilium-sidebar";
 
-/** How often idle limits are re-read; GPT and Gemini are asked live each time. */
+/** How often idle limits are re-read. */
 const USAGE_REFRESH_MS = 3 * 60_000;
 
 export function App() {
@@ -137,7 +137,7 @@ export function App() {
   useEffect(() => {
     let last = Date.now();
     const reload = () => {
-      // Focus and visibility fire together; GPT and Gemini are asked live, so not twice.
+      // Focus and visibility fire together: not twice.
       if (document.visibilityState !== "visible" || Date.now() - last < 20_000) return;
       last = Date.now();
       api.usage().then(setUsage, () => {});

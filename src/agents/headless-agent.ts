@@ -1,5 +1,6 @@
+import { materialsText } from "../materials/attachments.js";
 import { classifyError, type AgentEvent, type AgentTurnResult } from "./acp-agent.js";
-import type { ConsiliumAgent } from "./agent.js";
+import type { ConsiliumAgent, SendOptions } from "./agent.js";
 import type { ProviderSpec } from "./providers.js";
 
 /**
@@ -19,8 +20,10 @@ export class HeadlessAgent implements ConsiliumAgent {
 
   async start(): Promise<void> {}
 
-  async send(prompt: string, opts: { timeoutMs?: number; onEvent?: (e: AgentEvent) => void } = {}): Promise<AgentTurnResult> {
+  async send(given: string, opts: SendOptions = {}): Promise<AgentTurnResult> {
     const started = Date.now();
+    const materials = this.spec.materialsInPrompt && opts.attachments?.length ? await materialsText(opts.attachments, []) : null;
+    const prompt = materials ? `${given}\n\n${materials.text}` : given;
     const full = this.history.length
       ? `${this.history.map((h, i) => `<turn ${i + 1}>\n<prompt>\n${h.prompt}\n</prompt>\n<your_answer>\n${h.answer}\n</your_answer>\n</turn>`).join("\n")}\n\nContinue the same conversation. New message:\n${prompt}`
       : prompt;

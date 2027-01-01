@@ -12,10 +12,14 @@ export interface ProviderRateLimits {
   at: string;
   fiveHour?: RateLimitWindow;
   sevenDay?: RateLimitWindow;
+  /** The only window of the free ChatGPT plan: 30 days. */
+  month?: RateLimitWindow;
+  /** The plan as the provider names it, e.g. "free". */
+  plan?: string;
 }
 
 /**
- * The newest subscription limits an agent reported. Only claude-agent-acp sends them today,
+ * The newest subscription limits an agent reported. claude-agent-acp sends them
  * in `usage_update._meta["_claude/rateLimit"]`. The shape is not documented, so this reads it
  * defensively: any `five_hour` / `seven_day` object with a numeric utilization.
  */
@@ -95,7 +99,7 @@ function findKey(obj: unknown, key: string, depth = 0): unknown {
  */
 export function expireWindows(l: ProviderRateLimits, now = new Date()): ProviderRateLimits {
   const fresh = (w?: RateLimitWindow): RateLimitWindow | undefined => (w?.resetsAt && Date.parse(w.resetsAt) <= now.getTime() ? { percent: 0 } : w);
-  return { ...l, fiveHour: fresh(l.fiveHour), sevenDay: fresh(l.sevenDay) };
+  return { ...l, fiveHour: fresh(l.fiveHour), sevenDay: fresh(l.sevenDay), ...(l.month ? { month: fresh(l.month) } : {}) };
 }
 
 /** How much of a subscription window one consilium used, in percentage points. */
@@ -110,6 +114,7 @@ export interface LimitSpend {
   provider: string;
   fiveHour?: WindowSpend;
   sevenDay?: WindowSpend;
+  month?: WindowSpend;
 }
 
 /**
@@ -135,7 +140,8 @@ export function limitsSpent(before: ProviderRateLimits[], after: ProviderRateLim
     };
     const fiveHour = spend(b?.fiveHour, a.fiveHour);
     const sevenDay = spend(b?.sevenDay, a.sevenDay);
-    if (fiveHour || sevenDay) out.push({ provider, ...(fiveHour ? { fiveHour } : {}), ...(sevenDay ? { sevenDay } : {}) });
+    const month = spend(b?.month, a.month);
+    if (fiveHour || sevenDay || month) out.push({ provider, ...(fiveHour ? { fiveHour } : {}), ...(sevenDay ? { sevenDay } : {}), ...(month ? { month } : {}) });
   }
   return out;
 }

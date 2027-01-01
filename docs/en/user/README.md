@@ -2,6 +2,8 @@
 
 [Українська](../../uk/user/README.md) · **English**
 
+> **About this version.** This guide was written for the original app on macOS with Claude, Gemini and GPT, and its screenshots show that app. The screens and steps are the same here, with these differences: Claude takes most seats while Gemini and GPT are optional, there are no API keys, and the setup has one step for all agents. On Windows and Linux, read "Finder" as your file manager; dictation exists on macOS only. The [README](../../../README.en.md) and the [reference](../GUIDE.md) describe this version.
+
 Consilium seats several AI agents (Claude, Gemini and GPT) at one table and gives them your question. Each answers in its own role, then the participants critique one another's positions, and a separate moderator weighs the arguments and writes a report. You get a short answer, a confidence level, agreements, disagreements and sources.
 
 The agents run on your subscriptions (or on an API key), and everything happens on your computer.

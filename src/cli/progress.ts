@@ -1,6 +1,8 @@
 import type { ProgressEvent, Seat } from "../orchestrator/orchestrator.js";
 
 const NAMES: Record<string, string> = { claude: "Claude", gemini: "Gemini", gpt: "GPT" };
+/** "Claude/opus": several seats can share a provider, so the model tells them apart. */
+const agent = (x: { provider: string; model?: string; usedModel?: string }) => `${NAMES[x.provider] ?? x.provider}${x.model ?? x.usedModel ? `/${x.model ?? x.usedModel}` : ""}`;
 
 /** Plain-text live progress for the terminal. */
 export function createProgressPrinter(write: (line: string) => void = (l) => console.log(l)) {
@@ -13,13 +15,13 @@ export function createProgressPrinter(write: (line: string) => void = (l) => con
   const who = (id: string) => {
     if (id === "moderator") return "Модератор";
     const s = seats.find((x) => x.id === id);
-    return s ? `${s.label} · ${s.role.title} (${NAMES[s.provider]})` : id;
+    return s ? `${s.label} · ${s.role.title} (${agent(s)})` : id;
   };
   return (e: ProgressEvent) => {
     switch (e.type) {
       case "starting":
         seats = e.seats;
-        write(`${t()} Учасники: ${e.seats.map((s) => `${s.label} ${s.role.title} (${NAMES[s.provider]}${s.model ? `/${s.model}` : ""})`).join(", ")}; модератор: ${NAMES[e.moderator.provider]}`);
+        write(`${t()} Учасники: ${e.seats.map((s) => `${s.label} ${s.role.title} (${agent(s)})`).join(", ")}; модератор: ${agent(e.moderator)}`);
         break;
       case "agent_started":
         if (!e.ok) write(`${t()} ✗ ${who(e.seat)} не запустився: ${e.error}`);
@@ -49,7 +51,7 @@ export function createProgressPrinter(write: (line: string) => void = (l) => con
         write(`${t()} ✗ ${who(e.seat)} вибуває: ${e.reason.slice(0, 160)}`);
         break;
       case "model_replaced":
-        write(`${t()} ⇄ ${who(e.seat)}: далі ${NAMES[e.to.provider]}${e.to.model ? `/${e.to.model}` : ""}`);
+        write(`${t()} ⇄ ${who(e.seat)}: далі ${agent(e.to)}`);
         break;
       case "moderator_check":
         write(`${t()} Модератор: ${e.continue ? "продовжуємо" : "зупиняємо дискусію"}. ${e.reason}`);
@@ -58,7 +60,7 @@ export function createProgressPrinter(write: (line: string) => void = (l) => con
         write(`${t()} Назва: ${e.text}`);
         break;
       case "synthesis_start":
-        write(`\n${t()} Модератор (${NAMES[e.moderator]}) пише підсумок…`);
+        write(`\n${t()} Модератор пише підсумок…`);
         break;
       case "user_note":
         write(`${t()} ${e.to === "moderator" ? "Уточнення передано модератору." : "Ваше уточнення передано учасникам."}`);

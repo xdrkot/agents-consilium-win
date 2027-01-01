@@ -756,7 +756,6 @@ function turnCost(detail: SessionDetail, view: SessionView, seat: string): strin
   if (detail.demo) return t("demo, uses no limits");
   const provider = view.seats.find((s) => s.id === seat)?.provider ?? view.moderator?.provider ?? "";
   const name = PROVIDER_NAMES[provider] ?? provider;
-  if (view.seats.some((s) => s.provider === provider && s.transport === "api")) return t("paid through the {name} API key", { name });
   const points = detail.turnCosts?.[seat];
   if (points === undefined) return t("uses the {name} limit", { name });
   return points < 1 ? t("less than 1% of the {name} 5-hour limit", { name }) : t("about {p}% of the {name} 5-hour limit", { p: Math.round(points), name });
@@ -770,7 +769,7 @@ function branchCost(detail: SessionDetail, view: SessionView, rounds: number): s
   const gone = new Set(detail.dropped.map((d) => d.seat));
   const checks = detail.panel.rounds.early_stop ? rounds - 1 : 0;
   const turns = [
-    ...view.seats.filter((s) => !gone.has(s.id) && s.transport !== "api").map((s) => ({ seat: s.id, provider: s.provider as string, n: rounds })),
+    ...view.seats.filter((s) => !gone.has(s.id)).map((s) => ({ seat: s.id, provider: s.provider as string, n: rounds })),
     ...(view.moderator ? [{ seat: "moderator", provider: view.moderator.provider as string, n: 1 + checks }] : []),
   ];
   const known = new Map<string, number>();

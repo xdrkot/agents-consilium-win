@@ -1,4 +1,4 @@
-import type { AgentStatus, EvalChoice, EvalForecast, EvalInfo, EvalRun, ResearchDossier, ConnectionMode, Depth, LinksReport, LoggedEvent, Meta, Moderator, PanelDraft, PanelParticipant, ProjectPeek, ProviderModels, ReviewItem, SeriesDetail, SeriesSummary, SessionDetail, SessionSummary, SetupStatus, Space, SpacesInfo, Usage, Decision, Objection, Verdict, PlannedLaunch, SearchResult } from "./types";
+import type { EvalChoice, EvalForecast, EvalInfo, EvalRun, ResearchDossier, Depth, LinksReport, LoggedEvent, Meta, Moderator, PanelDraft, PanelParticipant, ProjectPeek, ProviderModels, ReviewItem, SeriesDetail, SeriesSummary, SessionDetail, SessionSummary, SetupStatus, Space, SpacesInfo, Usage, Decision, Objection, Verdict, PlannedLaunch, SearchResult } from "./types";
 import type { PastRun } from "../../src/usage/forecast";
 import type { Schedule } from "./schedule";
 
@@ -60,8 +60,6 @@ export const api = {
   dossier: (id: string, name: string) => get<ResearchDossier>(`/api/sessions/${enc(id)}/research/${enc(name)}`),
   setup: (opts: { login?: boolean; only?: string[] } = {}) =>
     get<SetupStatus>(`/api/setup?${new URLSearchParams({ ...(opts.login ? { check: "login" } : {}), ...(opts.only?.length ? { only: opts.only.join(",") } : {}) })}`),
-  /** Switches a provider between subscription and API key, saves or removes its key (checked first). */
-  connect: (provider: string, body: { mode?: ConnectionMode; key?: string; removeKey?: boolean }) => send<AgentStatus>("PUT", `/api/connections/${enc(provider)}`, body),
   saveSetup: (body: { onboarded?: boolean; sessionsDir?: string; allowAgents?: boolean; forecast?: boolean }) =>
     post<{ onboarded: boolean; sessionsDir: string; allowAgents: boolean }>("/api/setup", body),
   start: (body: LaunchBody) =>
@@ -69,7 +67,7 @@ export const api = {
   /** Dev builds: how long past runs took. */
   runTimes: () => get<{ runs: PastRun[] }>("/api/forecast"),
   /** Dev builds: past runs with the limits they used. */
-  forecast: () => get<{ runs: PastRun[]; apiKey: string[] }>("/api/forecast?limits=1"),
+  forecast: () => get<{ runs: PastRun[] }>("/api/forecast?limits=1"),
   /** Dev builds: launches put off until a limit resets. */
   planned: () => get<PlannedLaunch[]>("/api/planned"),
   plan: (at: string, request: LaunchBody) => post<PlannedLaunch>("/api/planned", { at, request }),

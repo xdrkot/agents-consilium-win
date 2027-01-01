@@ -2,8 +2,8 @@ name: Панель експертів
 scenario: expert-panel
 language: auto
 rounds: { critique: 1, early_stop: true }
-moderator: { provider: claude, fallback: gemini }
+moderator: { fallback: sonnet }
 participants:
-  - { id: engineer, provider: claude, model: sonnet, role: engineer }
-  - { id: economist, provider: gemini, role: economist }
-  - { id: risk, provider: gpt, role: risk-analyst }
+  - { id: engineer, model: opus, role: engineer }
+  - { id: economist, model: sonnet, role: economist }
+  - { id: risk, model: sonnet, role: risk-analyst }

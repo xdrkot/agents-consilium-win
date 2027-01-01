@@ -15,7 +15,7 @@ function panel(over: Partial<Panel> = {}): Panel {
     moderator: { provider: "claude" },
     participants: [
       { id: "a", provider: "claude", role: "analyst" },
-      { id: "b", provider: "gemini", role: "skeptic" },
+      { id: "b", provider: "claude", model: "opus", role: "skeptic" },
     ],
     rounds: { critique: 2, early_stop: false },
     ...over,

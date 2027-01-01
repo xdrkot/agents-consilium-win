@@ -3,9 +3,9 @@ import type { ProviderForecast } from "../../../src/usage/forecast";
 import { api } from "../api";
 import { basisLabel, type LaunchChoice, launchForecast, type LaunchForecast, providerName, stopText, timeRange, useForecastHistory, useLabel, verdict, whenText } from "../forecast";
 import { t } from "../i18n";
-import { initials, seatColor } from "../model";
+import { LIMIT_COLORS } from "../limitRows";
+import { initials } from "../model";
 import type { Depth, PlannedLaunch, Usage } from "../types";
-import { PROVIDERS } from "./PanelEditor";
 import { Skel } from "./Skeleton";
 import { Icon } from "./icons";
 
@@ -14,13 +14,13 @@ function ProviderRow({ p }: { p: ProviderForecast }) {
   const expected = p.short ? 100 - p.percent! : Math.min(100 - (p.percent ?? 0), p.cost ?? 0);
   return (
     <li class={`forecast-row${p.short ? " short" : ""}`}>
-      <span class="avatar sm" aria-hidden="true" style={`background:${seatColor(Math.max(0, (PROVIDERS as string[]).indexOf(p.provider)))}`}>
+      <span class="avatar sm" aria-hidden="true" style={`background:${LIMIT_COLORS[p.provider]}`}>
         {initials(providerName(p.provider))}
       </span>
       <div class="forecast-line">
         <span class="forecast-name">
           {providerName(p.provider)}
-          {known && <small>{p.window === "sevenDay" ? t("weekly limit") : t("5-hour limit")}</small>}
+          {known && <small>{p.window === "month" ? t("30-day limit") : p.window === "sevenDay" ? t("weekly limit") : t("5-hour limit")}</small>}
         </span>
         <span class="forecast-use">{useLabel(p)}</span>
       </div>
@@ -37,12 +37,7 @@ function ProviderRow({ p }: { p: ProviderForecast }) {
 interface CardProps {
   depth: Depth;
   onDepth: (d: Depth) => void;
-  onReplace: (from: string, to: string) => void;
   onStartAt: (at: string) => void;
-  /** What "Replace" has just changed, until the person changes the line-up again. */
-  swapped: string | null;
-  onUndo: () => void;
-  onLineup: () => void;
   onClose: () => void;
   busy: boolean;
 }
@@ -77,23 +72,13 @@ function CloseButton({ onClose }: { onClose: () => void }) {
   );
 }
 
-function ForecastCard({ forecast, depth, onDepth, onReplace, onStartAt, swapped, onUndo, onLineup, onClose, busy }: { forecast: LaunchForecast } & CardProps) {
+function ForecastCard({ forecast, depth, onDepth, onStartAt, onClose, busy }: { forecast: LaunchForecast } & CardProps) {
   const f = forecast.now;
   const short = f.providers.filter((p) => p.short);
-  const swaps = short.flatMap((p) => {
-    const to = forecast.replacement(p.provider);
-    return to ? [{ from: p.provider, to }] : [];
-  });
-  const note = useRef<HTMLDivElement>(null);
-  const title = useRef<HTMLHeadingElement>(null);
-  // The button that was pressed is gone: keep the keyboard where the change is described.
-  useEffect(() => {
-    if (swapped) note.current?.focus();
-  }, [swapped]);
   return (
     <section class="forecast" aria-label={t("Launch forecast")}>
       <header>
-        <h2 ref={title} tabIndex={-1}>{t("Launch forecast")}</h2>
+        <h2>{t("Launch forecast")}</h2>
         <span class="muted">{basisLabel(f)}</span>
         <CloseButton onClose={onClose} />
       </header>
@@ -102,19 +87,6 @@ function ForecastCard({ forecast, depth, onDepth, onReplace, onStartAt, swapped,
           <ProviderRow key={p.provider} p={p} />
         ))}
       </ul>
-      {swapped && (
-        <div class="forecast-note" ref={note} tabIndex={-1} role="status">
-          <span>{t("Line-up changed. {list}", { list: swapped })}</span>
-          <span class="forecast-actions">
-            <button type="button" class="btn ghost small" onClick={() => (onUndo(), title.current?.focus())}>
-              {t("Undo")}
-            </button>
-            <button type="button" class="btn ghost small" onClick={onLineup}>
-              {t("Open the line-up")}
-            </button>
-          </span>
-        </div>
-      )}
       {short.length > 0 && (
         <div class="forecast-note warn" role="status">
           <span>
@@ -124,18 +96,11 @@ function ForecastCard({ forecast, depth, onDepth, onReplace, onStartAt, swapped,
               </span>
             ))}
           </span>
-          {(swaps.length > 0 || f.startAt) && (
+          {f.startAt && (
             <span class="forecast-actions">
-              {swaps.map((s) => (
-                <button type="button" key={s.from} class="btn ghost small" onClick={() => onReplace(s.from, s.to)}>
-                  {t("Replace {name}", { name: providerName(s.from) })}
-                </button>
-              ))}
-              {f.startAt && (
-                <button type="button" class="btn small" disabled={busy} onClick={() => onStartAt(f.startAt!)}>
-                  {t("Start {when}", { when: whenText(f.startAt) })}
-                </button>
-              )}
+              <button type="button" class="btn small" disabled={busy} onClick={() => onStartAt(f.startAt!)}>
+                {t("Start {when}", { when: whenText(f.startAt) })}
+              </button>
             </span>
           )}
         </div>

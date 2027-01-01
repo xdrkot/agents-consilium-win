@@ -9,7 +9,6 @@ import { createConsiliumServer } from "../src/server/server.js";
 import type { LoggedEvent } from "../src/server/sessions.js";
 import { readLimits } from "../src/server/usage.js";
 import { fakeFactory } from "./fakes/fake-agent.js";
-import { ConnectionStore } from "../src/agents/connections.js";
 
 const servers: { close: () => void }[] = [];
 afterEach(() => {
@@ -46,7 +45,6 @@ async function setup(opts: { web?: boolean; slowMs?: number; changeable?: boolea
     sessionsDirChangeable: opts.changeable,
     listModels: opts.listModels,
     devTools: opts.devTools,
-    connections: new ConnectionStore(path.join(root, "user", "connections.json"), {}, async () => null),
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   servers.push(server);
@@ -69,22 +67,6 @@ async function readEvents(url: string): Promise<LoggedEvent[]> {
 }
 
 describe("web server", () => {
-  it("switches a provider to its API key without ever returning the key", async () => {
-    const { base } = await setup();
-    const put = (body: unknown, headers: Record<string, string> = { "x-consilium": "1", "content-type": "application/json" }) =>
-      fetch(`${base}/api/connections/claude`, { method: "PUT", headers, body: JSON.stringify(body) });
-    expect((await put({ mode: "api" }, { "content-type": "application/json" })).status).toBe(403);
-    const res = await put({ mode: "api" });
-    expect(res.status).toBe(200);
-    const agent = (await res.json()) as { mode: string; keySource: string | null; ready: boolean; detail?: string };
-    expect(agent).toMatchObject({ mode: "api", keySource: null, ready: false });
-    expect((await put({ key: "has spaces in it" })).status).toBe(400);
-    expect((await fetch(`${base}/api/connections/nope`, { method: "PUT", headers: { "x-consilium": "1", "content-type": "application/json" }, body: "{}" })).status).toBe(404);
-    const status = (await (await fetch(`${base}/api/setup`)).json()) as { agents: { provider: string; mode: string }[] };
-    expect(status.agents.find((a) => a.provider === "claude")?.mode).toBe("api");
-    expect(status.agents.find((a) => a.provider === "gemini")?.mode).toBe("subscription");
-  });
-
   it("keeps onboarding state and moves the sessions folder only where allowed", async () => {
     const fixed = await setup();
     const status = (await (await fetch(`${fixed.base}/api/setup`)).json()) as { agents: { provider: string; install: string }[]; onboarded: boolean; sessionsDirChangeable: boolean };
@@ -146,7 +128,7 @@ describe("web server", () => {
     await readEvents(`${base}/api/sessions/${encodeURIComponent(id)}/events`);
   });
 
-  it("lists each provider's models and starts seats on the chosen ones", async () => {
+  it("lists the models and starts seats on the chosen ones", async () => {
     const asked: string[] = [];
     const { base, post, f } = await setup({
       listModels: async (provider) => {
@@ -154,9 +136,9 @@ describe("web server", () => {
         return { provider, models: [{ id: "pro", name: "Pro" }], current: "auto" };
       },
     });
-    const models = (await (await fetch(`${base}/api/models?provider=gemini`)).json()) as { models: { id: string }[]; current: string };
+    const models = (await (await fetch(`${base}/api/models?provider=claude`)).json()) as { models: { id: string }[]; current: string };
     expect(models).toMatchObject({ current: "auto", models: [{ id: "pro" }] });
-    expect(asked).toEqual(["gemini"]);
+    expect(asked).toEqual(["claude"]);
     expect((await fetch(`${base}/api/models?provider=nope`)).status).toBe(400);
 
     const meta = (await (await fetch(`${base}/api/meta`)).json()) as { panels: { id: string; participants: { id: string }[] }[] };
@@ -326,8 +308,8 @@ describe("web server", () => {
       previous: [first.id],
       participants: [
         { id: "s1", provider: "claude", role: "skeptic" },
-        { id: "s2", provider: "gemini", role: "economist" },
-        { id: "s3", provider: "gpt", role: "engineer" },
+        { id: "s2", provider: "claude", model: "opus", role: "economist" },
+        { id: "s3", provider: "claude", model: "haiku", role: "engineer" },
       ],
     });
     expect(res.status).toBe(201);
@@ -337,7 +319,7 @@ describe("web server", () => {
     expect(opening).toContain("Your role: Економіст");
     expect(opening).toContain("Deep mode");
     expect(opening).toContain(`materials/previous-sessions/${first.id}.md`);
-    expect(f.agents.get("s1")!.prompts[1]).toContain("model: Gemini");
+    expect(f.agents.get("s1")!.prompts[1]).toContain("model: Claude opus");
     const copied = await readFile(path.join(root, "sessions", id, "materials", "previous-sessions", `${first.id}.md`), "utf8");
     expect(copied).toContain("Report by moderator");
     expect((await post("/api/sessions", { question: "Q", panel: "smoke", previous: ["nope"] })).status).toBe(400);
@@ -357,7 +339,7 @@ describe("web server", () => {
         research: ["s1"],
         participants: [
           { id: "s1", provider: "claude", role: "skeptic" },
-          { id: "s2", provider: "gemini", role: "economist" },
+          { id: "s2", provider: "claude", model: "opus", role: "economist" },
         ],
       });
       expect(res.status).toBe(201);
@@ -400,7 +382,7 @@ describe("web server", () => {
       research: ["s1"],
       participants: [
         { id: "s1", provider: "claude", role: "skeptic" },
-        { id: "s2", provider: "gemini", role: "economist" },
+        { id: "s2", provider: "claude", model: "opus", role: "economist" },
       ],
     });
     expect(res.status).toBe(201);

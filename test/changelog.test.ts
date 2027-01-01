@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error -- a plain script without types
 import { previousTag, problems, releaseBody, render } from "../scripts/changelog.mjs";
-import { bugReportUrl, changelogUrl } from "../web/src/links.js";
 
 const notes = {
   added: [{ uk: "Застосунок оновлюється сам.", en: "The app updates\n  itself." }],
@@ -40,18 +39,5 @@ describe("changelog script", () => {
     expect(body.indexOf("# English")).toBeLessThan(body.indexOf("Consilium 0.6.4 для macOS"));
     expect(body).not.toContain("right-click");
     expect(releaseBody("0.6.4", "", false)).toContain("right-click");
-  });
-});
-
-describe("home screen links", () => {
-  it("opens this version's release page", () => {
-    expect(changelogUrl("0.6.3")).toBe("https://github.com/Nuclominus/consilium-app/releases/tag/v0.6.3");
-  });
-
-  it("fills in the bug report with the versions and no labels", () => {
-    const url = new URL(bugReportUrl((s) => s, "0.6.3", "15.2"));
-    expect(url.pathname).toBe("/Nuclominus/consilium-app/issues/new");
-    expect([...url.searchParams.keys()]).toEqual(["body"]);
-    expect(url.searchParams.get("body")).toMatch(/Consilium 0\.6\.3\nmacOS 15\.2$/);
   });
 });

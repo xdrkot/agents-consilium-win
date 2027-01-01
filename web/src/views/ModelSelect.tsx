@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
-import { PROVIDER_NAMES } from "../model";
-import type { ProviderModels } from "../types";
+import { modelName, PROVIDER_NAMES } from "../model";
+import type { ProviderId, ProviderModels } from "../types";
 import { t } from "../i18n";
 import { Dropdown } from "./Dropdown";
 
@@ -17,11 +17,9 @@ export function loadModels(provider: string): Promise<ProviderModels> {
   return p;
 }
 
-/** Drop cached lists after a provider switched between subscription and API key. */
-/** One provider's models, or everyone's. */
-export function forgetModels(provider?: string): void {
-  if (provider) cache.delete(provider);
-  else cache.clear();
+/** Asks again next time, e.g. after signing in: another plan may offer other models. */
+export function forgetModels(): void {
+  cache.clear();
 }
 
 /** Agents name models like "Default (recommended)"; the brackets only add noise in a narrow select. */
@@ -30,10 +28,10 @@ export function plainModelName(name: string): string {
 }
 
 /**
- * Provider name plus a model picker. The list comes from the agent itself over ACP.
+ * A model picker. The list comes from the agent itself over ACP.
  * `preset` is the panel's model; an empty value means "as the panel / as the agent starts".
  */
-export function ModelSelect({ provider, preset, value, onChange, label }: { provider: string; preset?: string; value: string; onChange: (v: string) => void; label: string }) {
+export function ModelSelect({ provider, preset, value, onChange, label }: { provider: ProviderId; preset?: string; value: string; onChange: (v: string) => void; label: string }) {
   const [list, setList] = useState<ProviderModels | null>(null);
   useEffect(() => {
     let live = true;
@@ -44,13 +42,13 @@ export function ModelSelect({ provider, preset, value, onChange, label }: { prov
     };
   }, [provider]);
 
-  const name = PROVIDER_NAMES[provider] ?? provider;
-  const fallbackLabel = preset ?? (list?.current ? plainModelName(list.models.find((m) => m.id === list.current)?.name ?? list.current) : t("default model"));
+  const named = (name: string) => (provider === "claude" ? name : `${PROVIDER_NAMES[provider]} · ${name}`);
+  const fallbackLabel = preset ? modelName(preset) : (list?.current ? plainModelName(list.models.find((m) => m.id === list.current)?.name ?? list.current) : t("default model"));
   if (!list || list.models.length === 0) {
     return (
       <span class="model-pick">
         <span class={`tag${list ? "" : " pending"}`} title={list?.error ?? t("Asking the agent which models are available…")}>
-          {name} · {preset ?? (list ? t("agent's model") : t("models…"))}
+          {named(preset ? modelName(preset) : list ? t("default model") : t("models…"))}
         </span>
       </span>
     );
@@ -66,8 +64,8 @@ export function ModelSelect({ provider, preset, value, onChange, label }: { prov
         groups={[
           {
             options: [
-              { value: "", label: `${name} · ${fallbackLabel}` },
-              ...list.models.filter((m) => m.id !== shown).map((m) => ({ value: m.id, label: `${name} · ${plainModelName(m.name)}`, title: m.description ?? m.name })),
+              { value: "", label: named(fallbackLabel) },
+              ...list.models.filter((m) => m.id !== shown).map((m) => ({ value: m.id, label: named(plainModelName(m.name)), title: m.description ?? m.name })),
             ],
           },
         ]}

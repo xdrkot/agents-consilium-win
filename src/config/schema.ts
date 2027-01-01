@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+/** Claude, unless a seat says otherwise. */
 export const ProviderIdSchema = z.enum(["claude", "gemini", "gpt"]);
 export const TransportSchema = z.enum(["acp", "headless"]);
 export const DepthSchema = z.enum(["fast", "standard", "deep"]);
@@ -22,8 +23,6 @@ export const SkillSchema = z.object({
   phases: z.array(z.enum(["opening", "critique"])).min(1),
   /** Ids of the built-in roles that get it; absent: everyone. */
   roles: z.array(z.string()).min(1).optional(),
-  /** Providers that get it, over any transport; absent: all. */
-  providers: z.array(ProviderIdSchema).min(1).optional(),
   /** Left out for a participant that already followed the Deep Research method. */
   skip_after_research: z.boolean().default(false),
   text: z.string().trim().min(1),
@@ -34,7 +33,7 @@ export type Skill = z.infer<typeof SkillSchema>;
 
 export const ParticipantSchema = z.object({
   id: z.string().regex(/^[a-z0-9_-]+$/i, "id: letters, digits, - and _ only"),
-  provider: ProviderIdSchema,
+  provider: ProviderIdSchema.default("claude"),
   role: z.string().min(1),
   /** Position the scenario assigns, e.g. "pro" / "con" in a debate. */
   stance: z.string().optional(),
@@ -48,10 +47,18 @@ export const ParticipantSchema = z.object({
 export type ParticipantSpec = z.infer<typeof ParticipantSchema>;
 
 export const ModeratorSchema = z.object({
-  provider: ProviderIdSchema,
+  provider: ProviderIdSchema.default("claude"),
   model: z.string().optional(),
-  fallback: ProviderIdSchema.optional(),
+  /** Who writes the report when the moderator cannot: another model of the same provider, or another provider ("claude", "gemini", "gpt"). */
+  fallback: z.string().trim().min(1).optional(),
 });
+
+/** The moderator's stand-in as a provider and a model. */
+export function fallbackModerator(m: z.infer<typeof ModeratorSchema>): { provider: z.infer<typeof ProviderIdSchema>; model?: string } | null {
+  if (!m.fallback) return null;
+  const other = ProviderIdSchema.safeParse(m.fallback);
+  return other.success ? { provider: other.data } : { provider: m.provider, model: m.fallback };
+}
 
 export const PanelSchema = z
   .object({

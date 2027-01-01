@@ -1,7 +1,7 @@
 import { t } from "../i18n";
 import { pt } from "../i18n/presets";
 import { seatColors } from "../../../src/session/seat-colors.js";
-import { PROVIDER_NAMES, seatBg, seatTitle } from "../model";
+import { modelName, seatBg, seatTitle } from "../model";
 import { numbered } from "../seats";
 import type { Depth, Meta, MetaPanel, MetaRole } from "../types";
 import { FoldBox } from "./FoldBox";
@@ -49,7 +49,6 @@ export function ScenarioMenu({
   const stances = new Set(seats.map((p) => p.stance).filter(Boolean));
   const colors = seatColors(seats);
   const numbers = numbered(seats, (s) => `${s.role}|${s.stance ?? ""}`);
-  const sharedProvider = new Set(seats.map((s) => s.provider)).size < seats.length;
   return (
     <div class="menu" style="top:calc(100% + 6px);right:0;width:min(380px, 100%)" role="dialog" aria-label={t("Scenario")}>
       {[...meta.scenarios].sort((a, b) => Number(a.requiresStances.some((x) => !stances.has(x))) - Number(b.requiresStances.some((x) => !stances.has(x)))).map((s) => {
@@ -95,18 +94,18 @@ export function ScenarioMenu({
           {seats.map((s, i) => {
             const on = research.includes(s.id);
             const role = seatTitle({ role: { title: roles.find((r) => r.id === s.role)?.title ?? s.role }, number: numbers[i] });
-            const provider = PROVIDER_NAMES[s.provider] ?? s.provider;
+            const model = modelName(s.model, s.provider);
             return (
               <button
                 type="button"
                 key={s.id}
                 class="dr-seat"
                 aria-pressed={on}
-                title={`${role} · ${provider}`}
+                title={`${role} · ${model}`}
                 onClick={() => onResearch(on ? research.filter((id) => id !== s.id) : [...research, s.id])}
               >
                 <span class="dot" style={`background:${seatBg(colors[i]!)}`} aria-hidden="true" />
-                {sharedProvider ? `${provider} · ${role}` : provider}
+                {role}
               </button>
             );
           })}
@@ -131,7 +130,7 @@ export function ScenarioMenu({
           {t("Anonymous critique")}
           <br />
           <span class="hint muted" style="font-size:12px">
-            {anonymous ? t("participants do not know which model wrote what") : t("participants see who is Claude, Gemini or GPT")}
+            {anonymous ? t("participants do not know which model wrote what") : t("participants see which model wrote what")}
           </span>
         </span>
         <input type="checkbox" role="switch" class="switch" checked={anonymous} onChange={(e) => onAnonymous((e.target as HTMLInputElement).checked)} />

@@ -1,13 +1,14 @@
-import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { addTokens, type AgentTurnResult } from "../agents/acp-agent.js";
 import type { AgentFactory } from "../agents/factory.js";
-import { PROVIDERS, type ProviderId } from "../agents/providers.js";
+import { judgeModels, PROVIDERS, type ProviderId } from "../agents/providers.js";
 import { listPresets, loadEvalSet, loadPanel, type ConfigDirs } from "../config/load.js";
 import type { Depth, EvalQuestion, EvalSet, Panel } from "../config/schema.js";
 import type { ConsiliumResult } from "../orchestrator/orchestrator.js";
 import type { SessionManager } from "../server/sessions.js";
 import { tokensUsed } from "../server/usage.js";
+import { replaceFile } from "../storage/json-file.js";
 import { appendEntries } from "../usage/ledger.js";
 import { checklistPrompt, extractAnswer, hasChecklist, judgePrompt, matchesExactly, matchesNumber, moderatorAnswerRule, parseChecklist, parseVerdict, shortAnswer, soloPrompt, type ChecklistVerdict, type Verdict } from "./grade.js";
 import { evalReport } from "./report.js";
@@ -37,12 +38,9 @@ export interface EvalSummary {
 }
 
 const RUN_ID_RE = /^\d{4}-\d{2}-\d{2}-\d{4}(-\d+)?$/;
-/** Order in which providers are asked to judge, after leaving out the one being judged. */
-const JUDGES: ProviderId[] = ["claude", "gpt", "gemini"];
 const TURN_TIMEOUT_MS = 300_000;
 const MAX_FAILURES_IN_A_ROW = 3;
 
-const judgesFor = (provider: string) => JUDGES.filter((p) => p !== provider);
 const finished = (c: EvalCell) => c.status === "correct" || c.status === "wrong" || c.status === "failed";
 
 /** A subscription limit stopped the cell: the run waits for the person, and the cell runs again. */
@@ -190,15 +188,15 @@ export class EvalManager {
   private async plan(setId: string, choices: ColumnChoice[]) {
     const set = await loadEvalSet(setId, this.opts.configDirs);
     const presets = await listPresets("panels", this.opts.configDirs);
-    const planned: { column: Omit<EvalColumn, "expectedMs">; panel?: Panel; judge: string }[] = [];
+    const planned: { column: Omit<EvalColumn, "expectedMs">; panel?: Panel }[] = [];
     for (const c of choices) {
       if ("panel" in c) {
         if (!presets.includes(c.panel)) throw new EvalError(400, `no such panel: ${c.panel}`);
         const { panel } = await loadPanel(c.panel, this.opts.configDirs);
-        planned.push({ column: { id: `panel:${c.panel}`, kind: "panel", name: panel.name, panel: c.panel, providers: panel.participants.map((p) => p.provider) }, panel, judge: judgesFor(panel.moderator.provider)[0]! });
+        planned.push({ column: { id: `panel:${c.panel}`, kind: "panel", name: panel.name, panel: c.panel, providers: panel.participants.map((p) => p.provider) }, panel });
       } else {
         const name = PROVIDERS[c.agent].label.split(" ")[0]!;
-        planned.push({ column: { id: `agent:${c.agent}${c.model ? `:${c.model}` : ""}`, kind: "agent", name: c.model ? `${name} (${c.model})` : name, providers: [c.agent], ...(c.model ? { model: c.model } : {}) }, judge: judgesFor(c.agent)[0]! });
+        planned.push({ column: { id: `agent:${c.agent}${c.model ? `:${c.model}` : ""}`, kind: "agent", name: c.model ? `${name} (${c.model})` : name, providers: [c.agent], ...(c.model ? { model: c.model } : {}) } });
       }
     }
     if (!planned.length) throw new EvalError(400, "pick at least one panel or agent");
@@ -244,7 +242,7 @@ export class EvalManager {
   private async save(run: EvalRun, dir: string): Promise<void> {
     const file = path.join(dir, "results.json");
     await writeFile(`${file}.tmp`, JSON.stringify(run, null, 2));
-    await rename(`${file}.tmp`, file);
+    await replaceFile(`${file}.tmp`, file);
     await writeFile(path.join(dir, "report.md"), evalReport(run));
   }
 
@@ -327,7 +325,7 @@ export class EvalManager {
     if (verdict.must) Object.assign(cell, { must: verdict.must, must_not: verdict.must_not });
   }
 
-  private async askPanel(run: EvalRun, cell: EvalCell, column: EvalColumn, q: EvalQuestion, dir: string): Promise<{ text: string; author: string }> {
+  private async askPanel(run: EvalRun, cell: EvalCell, column: EvalColumn, q: EvalQuestion, dir: string): Promise<{ text: string; author?: string }> {
     const r = await this.opts.sessions.consult(
       { question: q.question, panel: column.panel!, depth: run.depth ?? "fast", language: run.set.language, evalRun: run.id },
       {
@@ -351,10 +349,10 @@ export class EvalManager {
     if (r.limits.length) cell.limits = r.limits;
     if (!r.resumed) cell.durationMs = Date.parse(r.result.finishedAt) - Date.parse(r.result.startedAt);
     cell.dropped = r.result.dropped.length;
-    return { text: shortAnswer(r.result.report), author: r.result.moderator.provider };
+    return { text: shortAnswer(r.result.report), author: r.result.moderator.usedModel ?? r.result.moderator.model };
   }
 
-  private async askAgent(run: EvalRun, cell: EvalCell, column: EvalColumn, q: EvalQuestion, dir: string): Promise<{ text: string; author: string }> {
+  private async askAgent(run: EvalRun, cell: EvalCell, column: EvalColumn, q: EvalQuestion, dir: string): Promise<{ text: string; author?: string }> {
     const provider = column.providers[0] as ProviderId;
     if (cell.text === undefined) {
       const { turn, model } = await this.turn(run, "solo", provider, column.model, soloPrompt(q, run.set.language, run.depth), dir);
@@ -364,21 +362,22 @@ export class EvalManager {
       if (turn.tokens) cell.tokens = turn.tokens;
       if (model) cell.model = model;
     }
-    return { text: cell.text, author: provider };
+    return { text: cell.text, author: cell.model ?? column.model };
   }
 
-  private async judge(run: EvalRun, q: EvalQuestion, answer: string, author: string, dir: string): Promise<Verdict & Partial<ChecklistVerdict> & { judge: string }> {
+  /** Another Claude model checks the answer: a model is a poor judge of its own work. */
+  private async judge(run: EvalRun, q: EvalQuestion, answer: string, author: string | undefined, dir: string): Promise<Verdict & Partial<ChecklistVerdict> & { judge: string }> {
     let limited = false;
     let error = "";
-    for (const provider of judgesFor(author)) {
+    for (const model of judgeModels(author)) {
       try {
-        const { turn } = await this.turn(run, "judge", provider, undefined, (hasChecklist(q) ? checklistPrompt : judgePrompt)(q, answer, run.set.language), dir);
+        const { turn } = await this.turn(run, "judge", "claude", model, (hasChecklist(q) ? checklistPrompt : judgePrompt)(q, answer, run.set.language), dir);
         const verdict = turn.ok ? (hasChecklist(q) ? parseChecklist(q, turn.text) : parseVerdict(turn.text)) : null;
-        if (verdict) return { ...verdict, judge: provider };
+        if (verdict) return { ...verdict, judge: model };
         if (turn.error?.kind === "rate_limit") limited = true;
-        error = `${provider}: ${turn.error?.message ?? "no verdict in the reply"}`;
+        error = `${model}: ${turn.error?.message ?? "no verdict in the reply"}`;
       } catch (e) {
-        error = `${provider}: ${e instanceof Error ? e.message : String(e)}`;
+        error = `${model}: ${e instanceof Error ? e.message : String(e)}`;
       }
     }
     if (limited) throw new LimitReached();

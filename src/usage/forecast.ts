@@ -1,7 +1,7 @@
 /** What a consilium will take, judged by past ones. Pure code: the server and the web UI share it. */
 
 export type Depth = "fast" | "standard" | "deep";
-export type WindowName = "fiveHour" | "sevenDay";
+export type WindowName = "fiveHour" | "sevenDay" | "month";
 export type Stage = "research" | "answers" | "critique" | "report";
 
 /** Fewer past runs than this say too little to show a figure. */
@@ -35,6 +35,7 @@ export interface TurnWeights {
 export interface PastUse {
   fiveHour?: number;
   sevenDay?: number;
+  month?: number;
   /** Absent when the agents did not report tokens for every turn. */
   weights?: TurnWeights;
 }
@@ -56,12 +57,12 @@ export interface ProviderLimits {
   provider: string;
   fiveHour?: LimitWindow;
   sevenDay?: LimitWindow;
+  month?: LimitWindow;
 }
 
 export interface ProviderForecast {
   provider: string;
-  /** apiKey: pays per token, so there is no subscription limit. */
-  limit: "known" | "unknown" | "apiKey";
+  limit: "known" | "unknown";
   /** The window that runs out first. */
   window?: WindowName;
   percent?: number;
@@ -165,7 +166,7 @@ function quantile(sorted: number[], q: number): number {
 const numbers = (list: (number | null)[]): number[] => list.filter((n) => n !== null).sort((a, b) => a - b);
 
 function forecastProvider(plan: LaunchPlan, pools: PastRun[][], provider: string, limits: ProviderLimits | undefined, now: number): ProviderForecast {
-  const windows = (["fiveHour", "sevenDay"] as const).flatMap((name) => {
+  const windows = (["fiveHour", "sevenDay", "month"] as const).flatMap((name) => {
     const w = limits?.[name];
     if (!w || !Number.isFinite(w.percent)) return [];
     // The provider has emptied the window since the limits were read.
@@ -220,10 +221,10 @@ function timeFrom(plan: LaunchPlan, pools: Pools): TimeForecast {
 export const forecastTime = (plan: LaunchPlan, runs: PastRun[]): TimeForecast => timeFrom(plan, poolsFor(plan, runs));
 
 /** `runs` newest first. */
-export function forecastLaunch(plan: LaunchPlan, runs: PastRun[], limits: ProviderLimits[], apiKey: string[] = [], now = Date.now()): Forecast {
+export function forecastLaunch(plan: LaunchPlan, runs: PastRun[], limits: ProviderLimits[], now = Date.now()): Forecast {
   const pools = poolsFor(plan, runs);
   const forecasts = [...new Set([...Object.keys(plan.seats).filter((p) => plan.seats[p]! > 0), plan.moderator])].map((p): ProviderForecast =>
-    apiKey.includes(p) ? { provider: p, limit: "apiKey", short: false } : forecastProvider(plan, pools, p, limits.find((l) => l.provider === p), now),
+    forecastProvider(plan, pools, p, limits.find((l) => l.provider === p), now),
   );
   const short = forecasts.filter((p) => p.short);
   const reset = short.length && short.every((p) => p.resetsAt) ? Math.max(...short.map((p) => Date.parse(p.resetsAt!))) : null;
@@ -232,19 +233,4 @@ export function forecastLaunch(plan: LaunchPlan, runs: PastRun[], limits: Provid
     providers: forecasts,
     ...(reset !== null ? { startAt: new Date(Math.ceil((reset + RESET_MARGIN_MS) / 60_000) * 60_000).toISOString() } : {}),
   };
-}
-
-/** The provider to take over the seats of a short one: the one with the most room left, if anyone has enough. */
-export function replacementFor(provider: string, plan: LaunchPlan, all: string[], predict: (plan: LaunchPlan) => Forecast): string | null {
-  const seats = plan.seats[provider] ?? 0;
-  if (!seats) return null;
-  const move = (r: Record<string, number>, to: string) => ({ ...r, [provider]: 0, [to]: (r[to] ?? 0) + (r[provider] ?? 0) });
-  const options = all
-    .filter((p) => p !== provider)
-    .map((to) => ({ to, of: predict({ ...plan, seats: move(plan.seats, to), research: move(plan.research, to) }).providers.find((p) => p.provider === to)! }))
-    .filter((o) => !o.of.short);
-  // A provider already in the line-up is known to be set up; then the one with a readable limit and the most room.
-  const rank = (o: (typeof options)[number]) => [(plan.seats[o.to] ?? 0) > 0 || plan.moderator === o.to ? 0 : 1, o.of.limit === "unknown" ? 1 : 0, (o.of.percent ?? 0) + (o.of.cost ?? 0)];
-  options.sort((a, b) => rank(a).map((x, i) => x - rank(b)[i]!).find((d) => d !== 0) ?? 0);
-  return options[0]?.to ?? null;
 }

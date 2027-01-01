@@ -19,23 +19,24 @@ import { defaultScript, FakeAgent, type Script } from "./fakes/fake-agent.js";
 const CREDITS =
   'Fable 5.2 requires usage credits. Switch to another model, or manage usage credits at https://claude.ai/settings/usage?from=cc_cli_limit_message, to continue.: {"resetsAt":"2027-01-01T00:00:00.000Z","errorKind":"rate_limit","rateLimit":{"status":"rejected","errorCode":"credits_required"}}';
 const refuse: Script = () => ({ error: { kind: "rate_limit", message: CREDITS } });
-const limited: Script = () => ({ error: { kind: "rate_limit", message: "usage limit reached" } });
+const limited: Script = () => ({ error: { kind: "rate_limit", message: "429: rate limited, try again shortly" } });
+const usedUp: Script = () => ({ error: { kind: "rate_limit", message: "You've hit your usage limit. Upgrade to Plus or try again in 29 days." } });
 
 const roles = new Map<string, Role>(["analyst", "skeptic", "pragmatist"].map((id) => [id, { id, title: id, prompt: `Be the ${id}.` }]));
 const panel = (over: Partial<Panel> = {}): Panel =>
   PanelSchema.parse({
     name: "test",
     rounds: { critique: 1, early_stop: false },
-    moderator: { provider: "claude", model: "fable", fallback: "gemini" },
+    moderator: { provider: "claude", model: "fable", fallback: "sonnet" },
     participants: [
       { id: "a", provider: "claude", model: "opus", role: "analyst" },
-      { id: "b", provider: "gemini", role: "skeptic" },
-      { id: "c", provider: "gpt", role: "pragmatist" },
+      { id: "b", provider: "claude", model: "sonnet", role: "skeptic" },
+      { id: "c", provider: "claude", model: "haiku", role: "pragmatist" },
     ],
     ...over,
   });
 
-/** Scripts by "name:model" (or "name:provider" without a model); anything else answers normally. */
+/** Scripts by "name:model" (or "name:claude" without a model); anything else answers normally. */
 function agentsBy(scripts: Record<string, Script | "fail-start">) {
   const requests: AgentRequest[] = [];
   const agents: { key: string; agent: FakeAgent }[] = [];
@@ -82,18 +83,18 @@ describe("choosing another model during a consilium", () => {
 
   it("gives a participant's new model the discussion so far", async () => {
     let turns = 0;
-    const { f, result } = await run({ "b:gemini": (p, n) => (turns++ ? refuse(p, n) : defaultScript("b")(p, n)) }, { chooseModel: answer({ provider: "claude", model: "haiku" }) });
+    const { f, result } = await run({ "b:sonnet": (p, n) => (turns++ ? refuse(p, n) : defaultScript("b")(p, n)) }, { chooseModel: answer({ provider: "claude", model: "haiku" }) });
     expect(result.dropped).toEqual([]);
     const prompt = f.get("b:haiku")!.prompts[0]!;
     expect(prompt).toContain("b view 0");
     expect(prompt).toContain("Q?");
     expect(result.rounds.at(-1)!.positions.b).toBeTruthy();
     expect(result.seats.find((s) => s.id === "b")).toMatchObject({ provider: "claude", model: "haiku" });
-    expect(result.turns.filter((t) => t.seat === "b").map((t) => t.provider)).toEqual(["gemini", "gemini", undefined]);
+    expect(result.turns.filter((t) => t.seat === "b").map((t) => t.provider)).toEqual(["claude", "claude", undefined]);
   });
 
   it("asks again when the new model does not start, and drops the participant on a refusal to choose", async () => {
-    const chooseModel = answer({ provider: "gpt", model: "nope" }, null);
+    const chooseModel = answer({ provider: "claude", model: "nope" }, null);
     const { result, types } = await run({ "a:opus": refuse, "a:nope": "fail-start" }, { chooseModel });
     expect(chooseModel.mock.calls.map(([n]) => n.from.model)).toEqual(["opus", "nope"]);
     expect(chooseModel.mock.calls[1]![0].reason).toMatch(/failed to start/);
@@ -110,16 +111,23 @@ describe("choosing another model during a consilium", () => {
 
   it("does not ask when no participant could start", async () => {
     const chooseModel = answer();
-    await expect(run({ "a:opus": "fail-start", "b:gemini": "fail-start", "c:gpt": "fail-start" }, { chooseModel })).rejects.toThrow(/could start/);
+    await expect(run({ "a:opus": "fail-start", "b:sonnet": "fail-start", "c:haiku": "fail-start" }, { chooseModel })).rejects.toThrow(/could start/);
     expect(chooseModel).not.toHaveBeenCalled();
   });
 
   it("retries an ordinary limit first, then asks", async () => {
-    const chooseModel = answer({ provider: "claude", model: "haiku" });
-    const { result, types } = await run({ "c:gpt": limited }, { chooseModel });
+    const chooseModel = answer({ provider: "claude", model: "opus" });
+    const { result, types } = await run({ "c:haiku": limited }, { chooseModel });
     expect(types.filter((x) => x === "retry")).toHaveLength(3);
     expect(chooseModel).toHaveBeenCalledTimes(1);
     expect(result.dropped).toEqual([]);
+  });
+
+  it("does not wait for a plan whose limit is used up, and lets another provider take the seat", async () => {
+    const { result, types } = await run({ "c:haiku": usedUp }, { chooseModel: answer({ provider: "gpt" }) });
+    expect(types).not.toContain("retry");
+    expect(result.dropped).toEqual([]);
+    expect(result.seats.find((s) => s.id === "c")?.provider).toBe("gpt");
   });
 
   it("goes on without an answer after the wait, and asks about that seat only once", async () => {
@@ -127,7 +135,7 @@ describe("choosing another model during a consilium", () => {
     const { result } = await run({ "moderator:fable": refuse, "a:opus": refuse }, { chooseModel, chooseModelWaitMs: 20 });
     expect(chooseModel).toHaveBeenCalledTimes(2);
     expect(result.dropped.map((d) => d.seat)).toEqual(["a"]);
-    expect(result.moderator).toMatchObject({ provider: "gemini", usedFallback: true });
+    expect(result.moderator).toMatchObject({ model: "sonnet", usedFallback: true });
     expect(result.report).toContain("moderator-fallback");
   });
 
@@ -158,27 +166,27 @@ describe("choosing another model during a consilium", () => {
       { "moderator:fable": refuse },
       {
         stop,
-        chooseModel: () => (asked++ ? Promise.resolve({ provider: "gpt" as const }) : new Promise<null>(() => {})),
+        chooseModel: () => (asked++ ? Promise.resolve({ provider: "claude" as const, model: "opus" }) : new Promise<null>(() => {})),
         onProgress: (e) => {
           if (e.type === "answered" && e.seat === "c") setTimeout(() => stop.summarize(), 5);
         },
       },
     );
     expect(asked).toBe(2);
-    expect(result.moderator.provider).toBe("gpt");
+    expect(result.moderator.model).toBe("opus");
     expect(result.report).toBeTruthy();
   });
 
   it("keeps the choice for a resumed run, a branch and the saved chat", async () => {
-    const { result } = await run({ "moderator:fable": refuse, "a:opus": refuse }, { chooseModel: async (n) => ({ provider: "gpt", model: n.seat === "a" ? "gpt-a" : "gpt-m" }) });
+    const { result } = await run({ "moderator:fable": refuse, "a:opus": refuse }, { chooseModel: async (n) => ({ provider: "claude", model: n.seat === "a" ? "claude-a" : "claude-m" }) });
     const cut = resultUpTo(result, 0);
     expect(cut.replacements).toHaveLength(2);
     expect(cut.replacements!.every((x) => x.turn <= cut.turns.length)).toBe(true);
     const again = await run({ "moderator:fable": refuse, "a:opus": refuse }, { resume: cut });
-    expect(again.f.requests.map((r) => r.model)).toEqual(expect.arrayContaining(["gpt-a", "gpt-m"]));
+    expect(again.f.requests.map((r) => r.model)).toEqual(expect.arrayContaining(["claude-a", "claude-m"]));
     expect(again.f.requests.map((r) => r.model)).not.toContain("fable");
     const replay = eventsFromResult(result).map((e) => e.event);
-    expect(replay.filter((e) => e.type === "model_replaced").map((e) => [e.seat, e.to.model]).sort()).toEqual([["a", "gpt-a"], ["moderator", "gpt-m"]]);
+    expect(replay.filter((e) => e.type === "model_replaced").map((e) => [e.seat, e.to.model]).sort()).toEqual([["a", "claude-a"], ["moderator", "claude-m"]]);
   });
 });
 
@@ -199,7 +207,7 @@ describe("the server", () => {
   afterEach(() => servers.splice(0).forEach((s) => s.close()));
   const configDirs = { builtin: BUILTIN_DIR, user: "/nonexistent" };
   const until = (check: () => boolean) => vi.waitFor(() => expect(check()).toBe(true), { timeout: 5000 });
-  const request: SessionRequest = { question: "Q?", panel: "test", resolvedPanel: panel({ participants: [{ id: "a", provider: "claude", role: "analyst" }, { id: "b", provider: "gemini", role: "skeptic" }] }), rounds: 0 };
+  const request: SessionRequest = { question: "Q?", panel: "test", resolvedPanel: panel({ participants: [{ id: "a", provider: "claude", role: "analyst" }, { id: "b", provider: "claude", model: "sonnet", role: "skeptic" }] }), rounds: 0 };
 
   it("passes the person's choice to the run that waits for it, and keeps the full error on disk", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "consilium-model-"));
@@ -213,8 +221,8 @@ describe("the server", () => {
     await until(() => needed === 1);
     expect((await post({ seat: "moderator" })).status).toBe(400);
     expect((await post({ seat: "a", skip: true })).status).toBe(409);
-    expect((await post({ seat: "moderator", provider: "gpt", model: "gpt-m" })).status).toBe(202);
-    expect((await post({ seat: "moderator", provider: "gpt" })).status).toBe(409);
+    expect((await post({ seat: "moderator", provider: "claude", model: "claude-m" })).status).toBe(202);
+    expect((await post({ seat: "moderator", provider: "claude" })).status).toBe(409);
     expect((await sessions.outcome(id))?.summary.status).toBe("done");
     const saved = await readFile(path.join(root, id, "transcript.json"), "utf8");
     expect((JSON.parse(saved) as { result: { turns: { error?: { message: string } }[] } }).result.turns.some((t) => t.error?.message === CREDITS)).toBe(true);
@@ -224,13 +232,13 @@ describe("the server", () => {
   it.each<[string, Partial<SessionRequest>]>([
     ["a scheduled run", { series: { id: "s", due: "2026-12-24T09:00:00.000Z" } }],
     ["a planned launch", { unattended: true }],
-    ["an outside agent's run", { requestedBy: "Codex" }],
+    ["an outside agent's run", { requestedBy: "Claude Code" }],
     ["an evaluation", { evalRun: "e" }],
   ])("does not wait in %s", async (_, over) => {
     const root = await mkdtemp(path.join(os.tmpdir(), "consilium-model-"));
     const sessions = new SessionManager({ sessionsDir: root, createAgent: agentsBy({ "moderator:fable": refuse }).createAgent, ledger: null, configDirs });
     const id = await sessions.start({ ...request, ...over });
     expect((await sessions.outcome(id))?.summary.status).toBe("done");
-    expect((await sessions.record(id))?.result.moderator).toMatchObject({ provider: "gemini", usedFallback: true });
+    expect((await sessions.record(id))?.result.moderator).toMatchObject({ model: "sonnet", usedFallback: true });
   });
 });

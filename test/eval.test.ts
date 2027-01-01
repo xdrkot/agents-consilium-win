@@ -74,14 +74,14 @@ describe("scores and forecast", () => {
     expect(scores(run)[0]).toMatchObject({ correct: 2, graded: 3, failed: 1, accuracy: 67, avgMs: 20 });
   });
 
-  it("counts turns per provider and scales past use", () => {
-    const panel = PanelSchema.parse({ name: "P", rounds: { critique: 2, early_stop: true }, moderator: { provider: "claude" }, participants: [{ id: "a", provider: "claude", role: "r" }, { id: "b", provider: "gpt", role: "r" }] });
+  it("counts Claude's turns and scales past use", () => {
+    const panel = PanelSchema.parse({ name: "P", rounds: { critique: 2, early_stop: true }, moderator: { provider: "claude" }, participants: [{ id: "a", provider: "claude", role: "r" }, { id: "b", provider: "claude", role: "r" }] });
     const f = forecast({
       questions: 10,
       judged: 5,
       columns: [
-        { column: { id: "p", kind: "panel", name: "P", providers: ["claude", "gpt"] }, panel, judge: "gpt" },
-        { column: { id: "a", kind: "agent", name: "Gemini", providers: ["gemini"] }, judge: "claude" },
+        { column: { id: "p", kind: "panel", name: "P", providers: ["claude", "claude"] }, panel },
+        { column: { id: "a", kind: "agent", name: "Opus", providers: ["claude"] } },
       ],
       history: { sessions: 3, turnMs: 1000, points: { claude: { points: 10, turns: 100 } } },
     });
@@ -89,8 +89,8 @@ describe("scores and forecast", () => {
     // Panel: 3 rounds, 1 check, 1 report and half a judge turn.
     expect(f.columns).toEqual([{ id: "p", ms: 5500 }, { id: "a", ms: 1500 }]);
     expect(f.ms).toBe(70_000);
-    // Claude: 10 × (3 rounds + title, check, report) + 5 judge turns = 65 turns.
-    expect(f.limits).toEqual([{ provider: "claude", percent: 7 }, { provider: "gpt", percent: null }, { provider: "gemini", percent: null }]);
+    // 10 × (2 seats × 3 rounds + title, check, report) + 5 judge turns, and 10 answers + 5 judge turns: 110 turns.
+    expect(f.limits).toEqual([{ provider: "claude", percent: 11 }]);
   });
 });
 
@@ -121,20 +121,20 @@ async function setup(overrides: Parameters<typeof fakeFactory>[0] = {}) {
 describe("evaluation run", () => {
   it("asks panels and agents, grades the answers and saves the results", async () => {
     const { evals, sessions, f, root } = await setup();
-    const { id } = await evals.start("tiny", [{ panel: "smoke" }, { agent: "claude" }]);
-    await expect(evals.start("tiny", [{ agent: "gpt" }])).rejects.toMatchObject({ status: 409 });
+    const { id } = await evals.start("tiny", [{ panel: "smoke" }, { agent: "claude", model: "opus" }]);
+    await expect(evals.start("tiny", [{ agent: "claude", model: "haiku" }])).rejects.toMatchObject({ status: 409 });
     await evals.settled();
     const run = (await evals.get(id))!;
     expect(run.status).toBe("done");
     expect(run.cells.map((c) => [c.column, c.question, c.status])).toEqual([
       ["panel:smoke", "sum", "correct"],
-      ["agent:claude", "sum", "wrong"],
+      ["agent:claude:opus", "sum", "wrong"],
       ["panel:smoke", "sky", "correct"],
-      ["agent:claude", "sky", "correct"],
+      ["agent:claude:opus", "sky", "correct"],
     ]);
     expect(run.scores.map((s) => s.accuracy)).toEqual([100, 50]);
-    // The judge never shares a provider with the moderator (claude here) or the answering agent.
-    expect(run.cells.map((c) => c.judge)).toEqual([undefined, undefined, "gpt", "gpt"]);
+    // The judge is never the model that wrote the answer: the smoke moderator is Sonnet, the agent Opus.
+    expect(run.cells.map((c) => c.judge)).toEqual([undefined, undefined, "opus", "sonnet"]);
     expect(f.agents.get("moderator")!.prompts.at(-1)).toContain("ANSWER:");
     // The reference answer reaches only the judge.
     expect(f.agents.get("solo")!.prompts.join()).not.toContain("Rayleigh");
@@ -174,7 +174,7 @@ describe("evaluation run", () => {
 
   it("pauses after the current answer and continues, also after a restart", async () => {
     const t = await setup();
-    const { id } = await t.evals.start("tiny", [{ agent: "claude" }, { agent: "gpt" }]);
+    const { id } = await t.evals.start("tiny", [{ agent: "claude" }, { agent: "claude", model: "haiku" }]);
     expect(t.evals.pause(id).status).toBe("pausing");
     await t.evals.settled();
     const paused = (await t.evals.get(id))!;
@@ -215,7 +215,7 @@ describe("evaluation run", () => {
     const t = await setup({ solo: () => (limited ? { error: { kind: "rate_limit", message: "limit" } } : "ANSWER: 4") });
     const stopped: string[] = [];
     t.evals.onStopped((r) => stopped.push(r.pauseReason ?? r.status));
-    const { id } = await t.evals.start("tiny", [{ agent: "gemini" }]);
+    const { id } = await t.evals.start("tiny", [{ agent: "claude", model: "haiku" }]);
     await t.evals.settled();
     expect(await t.evals.get(id)).toMatchObject({ status: "paused", pauseReason: "limit" });
     expect((await t.evals.get(id))!.cells.every((c) => c.status === "pending")).toBe(true);
@@ -228,7 +228,7 @@ describe("evaluation run", () => {
   it("falls back to a judge without an answer line, and retries failed answers", async () => {
     let broken = true;
     const t = await setup({ solo: () => "It is four.", judge: () => (broken ? "no json" : '{"correct": true, "reason": "ok"}') });
-    const { id } = await t.evals.start("tiny", [{ agent: "gpt" }]);
+    const { id } = await t.evals.start("tiny", [{ agent: "claude", model: "opus" }]);
     await t.evals.settled();
     const run = (await t.evals.get(id))!;
     expect(run.cells.map((c) => c.status)).toEqual(["failed", "failed"]);
@@ -237,14 +237,14 @@ describe("evaluation run", () => {
     await t.evals.resume(id);
     await t.evals.settled();
     const done = (await t.evals.get(id))!;
-    expect(done.cells.map((c) => [c.status, c.judge])).toEqual([["correct", "claude"], ["correct", "claude"]]);
+    expect(done.cells.map((c) => [c.status, c.judge])).toEqual([["correct", "sonnet"], ["correct", "sonnet"]]);
     // The agent's answer was already there: only the check ran again.
     expect(t.f.requests.filter((r) => r.name === "solo")).toHaveLength(2);
   });
 
   it("stops after several failures in a row", async () => {
     const t = await setup({ solo: "fail-start" });
-    const { id } = await t.evals.start("tiny", [{ agent: "gpt" }, { agent: "claude" }]);
+    const { id } = await t.evals.start("tiny", [{ agent: "claude", model: "haiku" }, { agent: "claude" }]);
     await t.evals.settled();
     const run = (await t.evals.get(id))!;
     expect(run).toMatchObject({ status: "paused", pauseReason: "errors" });

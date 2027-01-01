@@ -2,13 +2,30 @@ import { randomUUID } from "node:crypto";
 import { chmod, copyFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+/** Errors Windows gives while another process, an antivirus or the search indexer has the target open for a moment. */
+const BUSY = new Set(["EPERM", "EACCES", "EBUSY"]);
+const BUSY_WAIT_MS = 5_000;
+
+/** Renames over an existing file. POSIX always can; on Windows a target that is open right now is tried again, for a few seconds at most. */
+export async function replaceFile(from: string, to: string): Promise<void> {
+  const until = Date.now() + BUSY_WAIT_MS;
+  for (let wait = 5; ; wait = Math.min(wait * 1.5, 100)) {
+    try {
+      return await rename(from, to);
+    } catch (e) {
+      if (process.platform !== "win32" || Date.now() > until || !BUSY.has((e as NodeJS.ErrnoException).code ?? "")) throw e;
+      await new Promise((r) => setTimeout(r, wait * (0.5 + Math.random())));
+    }
+  }
+}
+
 /** Writes through a temporary file next to the target, so a crash leaves the old file or the new one, never half of it. */
 export async function writeFileAtomic(file: string, text: string, mode?: number): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true });
   const tmp = `${file}.${randomUUID()}.tmp`;
   try {
     await writeFile(tmp, text, { flag: "wx", ...(mode !== undefined ? { mode } : {}) });
-    await rename(tmp, file);
+    await replaceFile(tmp, file);
   } catch (e) {
     await rm(tmp, { force: true }).catch(() => {});
     throw e;

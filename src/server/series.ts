@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { cp, mkdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { demoFactory } from "../agents/demo-agent.js";
 import { indexProject, isAgentPath } from "../project/indexer.js";
@@ -14,6 +14,7 @@ import { newSeriesId, SeriesStore, type Series, type SeriesRun } from "../sessio
 import type { SessionRecord } from "../session/store.js";
 import { isLive, type SessionManager, type SessionStatus, type SessionSummary } from "./sessions.js";
 import { expireWindows, type ProviderRateLimits } from "./usage.js";
+import { replaceFile } from "../storage/json-file.js";
 
 /** A planned run waits (or is skipped) when a provider it needs has used more of its 5-hour limit than this. */
 export const RUN_LIMIT_PERCENT = 50;
@@ -274,7 +275,7 @@ export class SeriesManager {
       const tmp = `${slot}.${randomUUID()}.tmp`;
       await cp(from, path.join(tmp, path.basename(from)), { recursive: true });
       await rm(slot, { recursive: true, force: true });
-      await rename(tmp, slot);
+      await replaceFile(tmp, slot);
       uploaded.push({ path: path.join(slot, path.basename(from)), label: u.label });
     }
     return (await this.store.update(s.id, (x) => ({ ...x, uploaded }))) ?? { ...s, uploaded };

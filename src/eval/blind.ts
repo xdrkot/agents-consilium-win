@@ -5,7 +5,7 @@ import path from "node:path";
 import { z } from "zod";
 import type { AgentTurnResult } from "../agents/acp-agent.js";
 import type { AgentFactory } from "../agents/factory.js";
-import type { ProviderId } from "../agents/providers.js";
+import { judgeModels } from "../agents/providers.js";
 import type { Panel, Role, Scenario } from "../config/schema.js";
 import { runConsilium, StopControl, type ConsiliumResult, type RunOptions } from "../orchestrator/orchestrator.js";
 import { languageRule } from "../prompts/builder.js";
@@ -29,7 +29,9 @@ export type RawJudgement = z.infer<typeof JudgementSchema>;
 
 export interface Judgement extends RawJudgement {
   question: string;
-  judge: ProviderId;
+  /** The model asked to judge. */
+  judge: string;
+  /** The model that answered, as it named itself. */
   model?: string;
   /** Versions behind report 1 and report 2. */
   order: [string, string];
@@ -105,7 +107,7 @@ async function attempt(o: BlindOptions, a: Attempt): Promise<ConsiliumResult> {
   const result = await inEmptyDir((workdir) =>
     runConsilium({
       question: a.question.question,
-      // The fallback would put another company's model behind one of the two versions.
+      // The fallback would put another model behind one of the two versions.
       panel: { ...a.panel, moderator: { ...a.panel.moderator, fallback: undefined } },
       roles: a.roles, scenario: a.scenario, materials: [], workdir, createAgent: o.createAgent, stop, retryDelaysMs: o.retryDelaysMs,
       ...(a.resume ? { resume: a.resume } : {}),
@@ -271,11 +273,6 @@ Reply with only this JSON block:
 
 const pairName = (a: string, b: string) => `${a}-vs-${b}`;
 
-/** Judges never share a provider with the moderator, who wrote both reports. */
-export function judgesFor(moderator: ProviderId): ProviderId[] {
-  return (["gpt", "gemini", "claude"] as ProviderId[]).filter((p) => p !== moderator).slice(0, 2);
-}
-
 /** Every judge sees every pair in both orders; which order comes first is random. */
 export async function judgeVersions(o: BlindOptions & { versions: [string, string]; random?: () => number; timeoutMs?: number }): Promise<void> {
   const run = await loadRun(o.dir);
@@ -285,7 +282,8 @@ export async function judgeVersions(o: BlindOptions & { versions: [string, strin
   for (const q of chosen(o, run)) {
     const results = new Map<string, ConsiliumResult>();
     for (const v of o.versions) results.set(v, await readJson<ConsiliumResult>(versionFile(o.dir, v, q.id)));
-    for (const judge of judgesFor(run.panel.moderator.provider)) {
+    // Judges never share a model with the moderator, who wrote both reports.
+    for (const judge of judgeModels(run.panel.moderator.model)) {
       const orders: [string, string][] = random() < 0.5 ? [[a, b], [b, a]] : [[b, a], [a, b]];
       for (const order of orders) {
         const file = path.join(o.dir, "judgements", pairName(a, b), `${q.id}.${judge}.${order[0]}-first.json`);
@@ -299,9 +297,9 @@ export async function judgeVersions(o: BlindOptions & { versions: [string, strin
   }
 }
 
-async function askJudge(o: BlindOptions & { timeoutMs?: number }, provider: ProviderId, prompt: string): Promise<{ raw: RawJudgement; model?: string; turns: AgentTurnResult[] }> {
+async function askJudge(o: BlindOptions & { timeoutMs?: number }, model: string, prompt: string): Promise<{ raw: RawJudgement; model?: string; turns: AgentTurnResult[] }> {
   return inEmptyDir(async (workdir) => {
-    const agent = await o.createAgent({ name: "judge", provider, transport: "acp", workdir });
+    const agent = await o.createAgent({ name: "judge", provider: "claude", model, transport: "acp", workdir });
     try {
       await agent.start(120_000);
       let error = "";
@@ -309,12 +307,12 @@ async function askJudge(o: BlindOptions & { timeoutMs?: number }, provider: Prov
       for (const text of [prompt, "Reply again with only the JSON block in the required shape. \"better\" must be \"1\", \"2\" or \"tie\"."]) {
         const turn = await agent.send(text, { timeoutMs: o.timeoutMs ?? 300_000 });
         turns.push(turn);
-        if (!turn.ok) throw new Error(`${provider}: ${turn.error?.kind}: ${turn.error?.message}`);
+        if (!turn.ok) throw new Error(`${model}: ${turn.error?.kind}: ${turn.error?.message}`);
         const parsed = JudgementSchema.safeParse(extractJson(turn.text));
         if (parsed.success) return { raw: parsed.data, turns, ...(agent.model ? { model: agent.model } : {}) };
         error = "no valid judgement in the reply";
       }
-      throw new Error(`${provider}: ${error}`);
+      throw new Error(`${model}: ${error}`);
     } finally {
       await agent.close().catch(() => {});
     }

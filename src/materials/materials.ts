@@ -16,6 +16,9 @@ export interface MaterialsInput {
   uploaded?: { path: string; label: string }[];
 }
 
+/** Material paths go into prompts, reports and saved sessions: with `/` on every system, so a session opens the same anywhere. */
+export const materialPath = (workdir: string, file: string): string => path.relative(workdir, file).split(path.sep).join("/");
+
 const SKIP_DIRS = new Set([".git", "node_modules", ".venv", "__pycache__", "dist", "build", ".DS_Store"]);
 const MAX_TOTAL_BYTES = 50 * 1024 * 1024;
 
@@ -49,12 +52,12 @@ export async function prepareMaterials(
       for (const f of await walk(dest)) {
         const s = await stat(f);
         total += s.size;
-        out.push({ path: path.relative(workdir, f), source: sourceOf(path.join(abs, path.relative(dest, f))), kind: "file", bytes: s.size });
+        out.push({ path: materialPath(workdir, f), source: sourceOf(path.join(abs, path.relative(dest, f))), kind: "file", bytes: s.size });
       }
     } else {
       await cp(abs, dest);
       total += info.size;
-      out.push({ path: path.relative(workdir, dest), source: label ?? abs, kind: "file", bytes: info.size });
+      out.push({ path: materialPath(workdir, dest), source: label ?? abs, kind: "file", bytes: info.size });
     }
     if (total > MAX_TOTAL_BYTES) throw new Error(`materials exceed ${MAX_TOTAL_BYTES / 1024 / 1024} MB`);
   }
@@ -71,7 +74,7 @@ export async function prepareMaterials(
     await writeFile(dest, `Джерело: ${url}\n\n${text}\n`);
     const bytes = Buffer.byteLength(text);
     total += bytes;
-    out.push({ path: path.relative(workdir, dest), source: url, kind: "url", bytes });
+    out.push({ path: materialPath(workdir, dest), source: url, kind: "url", bytes });
   }
   return out;
 }

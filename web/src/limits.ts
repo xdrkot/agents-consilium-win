@@ -1,6 +1,6 @@
 import type { Usage } from "./types.js";
 
-/** Deep Research asks for a confirmation when a 5-hour limit is spent past this share. */
+/** Deep Research asks for a confirmation when the limit it draws on is spent past this share. */
 export const RESEARCH_LIMIT_WARN = 50;
 
 export interface HotLimit {
@@ -9,12 +9,13 @@ export interface HotLimit {
   resetsAt?: string;
 }
 
-/** Providers of the researching seats whose 5-hour limit is spent past RESEARCH_LIMIT_WARN. */
+/** Providers of the researching seats whose limit is spent past RESEARCH_LIMIT_WARN: the 5-hour one, or on a free plan the only one it has. */
 export function hotLimits(usage: Usage | null, providers: string[]): HotLimit[] {
   const out: HotLimit[] = [];
   for (const p of new Set(providers)) {
-    const five = usage?.rateLimits.find((r) => r.provider === p)?.fiveHour;
-    if (five && five.percent > RESEARCH_LIMIT_WARN) out.push({ provider: p, percent: five.percent, resetsAt: five.resetsAt });
+    const l = usage?.rateLimits.find((r) => r.provider === p);
+    const w = l?.fiveHour ?? (p === "claude" ? undefined : (l?.sevenDay ?? l?.month));
+    if (w && w.percent > RESEARCH_LIMIT_WARN) out.push({ provider: p, percent: w.percent, resetsAt: w.resetsAt });
   }
   return out;
 }

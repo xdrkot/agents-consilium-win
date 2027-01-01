@@ -1,10 +1,10 @@
-# Quick check of all three providers: one participant each from Claude, Gemini and GPT.
-name: Smoke (три провайдери)
+# Quick check of three models: one participant each on Opus, Sonnet and Haiku.
+name: Smoke (три моделі)
 language: auto
 rounds: { critique: 1, early_stop: false }
 turn_timeout: 240
-moderator: { provider: claude, fallback: gemini }
+moderator: { model: sonnet, fallback: haiku }
 participants:
-  - { id: analyst, provider: claude, model: sonnet, role: analyst }
-  - { id: skeptic, provider: gemini, role: skeptic }
-  - { id: pragmatist, provider: gpt, role: pragmatist }
+  - { id: analyst, model: sonnet, role: analyst }
+  - { id: skeptic, model: opus, role: skeptic }
+  - { id: pragmatist, model: haiku, role: pragmatist }

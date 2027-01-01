@@ -1,7 +1,7 @@
 import type { RefObject } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, type LaunchBody } from "../api";
-import { type LaunchChoice, launchTime, providerName, useRunTimes } from "../forecast";
+import { type LaunchChoice, launchTime, useRunTimes } from "../forecast";
 import { t, tn } from "../i18n";
 import { pt } from "../i18n/presets";
 import { type HotLimit, hotLimits } from "../limits";
@@ -10,14 +10,13 @@ import { href, navigate } from "../router";
 import { defaultSchedule, scheduleLabel } from "../schedule";
 import { budgetLabel, SpaceBadge, spaceColor } from "../spaces";
 import { clearDraft, type HomeDraft, useDraft } from "../draft";
-import { DEFAULT_PANEL, lineupChanged, lineupOf, type LineupSeat, offeredPanels, sameLineup } from "../lineup";
+import { DEFAULT_PANEL, lineupChanged, lineupOf, offeredPanels, sameLineup } from "../lineup";
 import { draftOf } from "../panels";
-import { PROVIDER_NAMES, seatTitle } from "../model";
+import { modelName, seatTitle } from "../model";
 import { numbered } from "../seats";
 import { roleIcon } from "../roleIcons";
 import { seatColors } from "../../../src/session/seat-colors.js";
 import type { Meta, PanelDraft, Space, Usage } from "../types";
-import { AppLinks } from "./AppLinks";
 import { ContextChips, dropHandlers, type useContextItems } from "./ContextPicker";
 import { FoldBox } from "./FoldBox";
 import { GlideBox } from "./GlideBox";
@@ -25,7 +24,6 @@ import { HeroSkeleton, HomeSkeleton } from "./HomeSkeleton";
 import { ForecastPanel, PlannedLaunches } from "./LaunchForecast";
 import { LimitWarning } from "./LimitWarning";
 import { MentionInput, type MentionInputHandle } from "./MentionInput";
-import { UnreadableConnections } from "./Onboarding";
 import { RoleEditor } from "./PanelEditor";
 import { RoundTable, type TableSeat } from "./RoundTable";
 import { SavePanelDialog } from "./PanelForm";
@@ -130,7 +128,6 @@ export function HomePage({
   const [forecastPick, setForecastPick] = useState<boolean | null>(null);
   const forecastButton = useRef<HTMLButtonElement>(null);
   /** What "Replace" in the forecast changed, and the line-up to go back to. */
-  const [swap, setSwap] = useState<{ before: LineupSeat[] | null; after: LineupSeat[]; text: string } | null>(null);
   /** Grows with every planned launch: a new input field starts empty. */
   const [planned, setPlanned] = useState(0);
 
@@ -176,7 +173,7 @@ export function HomePage({
   const tableSeats: TableSeat[] = seats.map((s, i) => {
     const role = meta.roles.find((r) => r.id === s.role) ?? { id: s.role, title: s.role };
     // A new role or model on the same place is the same bubble; a removed one takes its colour away.
-    return { id: `${panel.id}/${colors[i]}${colors.indexOf(colors[i]!) === i ? "" : `-${i}`}`, color: colors[i]!, icon: roleIcon(role), label: `${seatTitle({ role, number: numbers[i], stance: s.stance }, scenarioMeta?.stances)} · ${PROVIDER_NAMES[s.provider]}` };
+    return { id: `${panel.id}/${colors[i]}${colors.indexOf(colors[i]!) === i ? "" : `-${i}`}`, color: colors[i]!, icon: roleIcon(role), label: `${seatTitle({ role, number: numbers[i], stance: s.stance }, scenarioMeta?.stances)} · ${modelName(models[s.id] ?? s.model, s.provider)}` };
   });
   const customLineup = !sameLineup(seats, lineupOf(panel));
   const changed = lineupChanged(panel, { seats, moderator, models });
@@ -277,16 +274,6 @@ export function HomePage({
     setForecastPick(on);
     api.saveSetup({ forecast: on }).then(onMetaChanged, () => {});
   };
-  const replace = (from: string, to: string) => {
-    const name = (s: LineupSeat) => pt(meta.roles.find((r) => r.id === s.role)?.title) ?? s.role;
-    const after = seats.map((s): LineupSeat => {
-      if (s.provider === from) return { ...s, provider: to as LineupSeat["provider"], model: undefined };
-      return customLineup ? s : { ...s, model: models[s.id] ?? s.model };
-    });
-    const text = seats.filter((s) => s.provider === from).map((s) => t("{role}: {to} instead of {from}", { role: name(s), to: providerName(to), from: providerName(from) }));
-    setSwap({ before: lineup, after, text: text.join("; ") });
-    setLineup(after);
-  };
   /** The launch waits on the server, and the input is free for another question. */
   const startAt = async (at: string) => {
     if (ctx.busy) return setError(t("Wait, the context is still loading."));
@@ -336,7 +323,6 @@ export function HomePage({
 
   return (
     <div class="home">
-      <AppLinks version={meta.version} />
       {spacePending ? (
         <HeroSkeleton />
       ) : (
@@ -364,10 +350,9 @@ export function HomePage({
           {space && <SpaceBadge space={space} spaces={spaces} size={34} />}
         </div>
         <h1>{space ? t("What are we exploring in {name}?", { name: space.name }) : t("What are we exploring today?")}</h1>
-        <p>{space ? <span class="mono">{space.path}</span> : t("Claude, Gemini and GPT will look at the question from different roles, and a moderator will draw the conclusion.")}</p>
+        <p>{space ? <span class="mono">{space.path}</span> : t("Several AI agents will look at the question from different roles, and a moderator will draw the conclusion.")}</p>
       </div>
       )}
-      {meta.unreadableConnections && <UnreadableConnections file={meta.unreadableConnections} link />}
 
       <form class="composer-wrap" ref={menus.root as RefObject<HTMLFormElement>} onSubmit={(e) => void start(e)}>
         <div class="composer-anchor">
@@ -579,11 +564,7 @@ export function HomePage({
                   usage={usage}
                   depth={depthNow}
                   onDepth={setDepth}
-                  onReplace={replace}
                   onStartAt={(at) => void startAt(at)}
-                  swapped={swap && lineup === swap.after ? swap.text : null}
-                  onUndo={() => setLineup(swap!.before)}
-                  onLineup={() => menus.set("panel")}
                   onClose={() => (showForecast(false), forecastButton.current?.focus())}
                   busy={busy}
                 />

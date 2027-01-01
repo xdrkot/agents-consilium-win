@@ -45,15 +45,15 @@ function panelTurns(panel: Panel): { serial: number; byProvider: Map<string, num
   return { serial: rounds + checks + 1, byProvider };
 }
 
-export function forecast(args: { questions: number; judged: number; columns: { column: Omit<EvalColumn, "expectedMs">; panel?: Panel; judge: string }[]; history: TurnHistory }): Forecast {
+export function forecast(args: { questions: number; judged: number; columns: { column: Omit<EvalColumn, "expectedMs">; panel?: Panel }[]; history: TurnHistory }): Forecast {
   const turnMs = args.history.turnMs ?? DEFAULT_TURN_MS;
   const turns = new Map<string, number>();
   const add = (p: string, n: number) => turns.set(p, (turns.get(p) ?? 0) + n);
   const judgeShare = args.questions ? args.judged / args.questions : 0;
-  const columns = args.columns.map(({ column, panel, judge }) => {
+  const columns = args.columns.map(({ column, panel }) => {
     const t = panel ? panelTurns(panel) : { serial: 1, byProvider: new Map([[column.providers[0]!, 1]]) };
     for (const [p, n] of t.byProvider) add(p, n * args.questions);
-    if (args.judged) add(judge, args.judged);
+    if (args.judged) add("claude", args.judged);
     return { id: column.id, ms: Math.round((t.serial + judgeShare) * turnMs) };
   });
   return {

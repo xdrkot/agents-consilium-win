@@ -4,11 +4,7 @@ import type { AgentFactory } from "./factory.js";
 import type { ProviderId } from "./providers.js";
 
 /** Models a demo agent reports when the panel names none, like real agents do after `session/new`. */
-const DEMO_MODELS: Record<ProviderId, string> = {
-  claude: "claude-sonnet-5-5",
-  gemini: "gemini-4-neon",
-  gpt: "gpt-6.3-astra",
-};
+const DEMO_MODELS: Record<ProviderId, string> = { claude: "claude-sonnet-5-5", gemini: "gemini-helium", gpt: "gpt-6-luna" };
 
 /**
  * Scripted agents for trying the web UI without spending subscription limits
@@ -24,7 +20,7 @@ class DemoAgent implements ConsiliumAgent {
     provider: ProviderId,
     model?: string,
   ) {
-    this.model = model && model !== "default" && model !== "auto" ? model : DEMO_MODELS[provider];
+    this.model = model && model !== "default" ? model : DEMO_MODELS[provider];
   }
 
   async start(): Promise<void> {}
@@ -190,10 +186,10 @@ export function demoFactory(delayMs = 2500): AgentFactory {
 export async function demoModels(provider: ProviderId): Promise<{ provider: ProviderId; models: { id: string; name: string; description?: string }[]; current: string | null }> {
   const lists: Record<ProviderId, [string, string][]> = {
     claude: [["default", "За замовчуванням"], ["opus", "Opus"], ["sonnet", "Sonnet"], ["haiku", "Haiku"]],
-    gemini: [["auto", "Авто"], ["gemini-pro", "Gemini Pro"], ["gemini-flash", "Gemini Flash"]],
-    gpt: [["gpt-5.5", "GPT-5.5"], ["gpt-5.5-mini", "GPT-5.5 mini"]],
+    gemini: [["gemini-helium", "Gemini Helium"], ["gemini-hydrogen", "Gemini Hydrogen"]],
+    gpt: [["gpt-6-luna", "GPT-6 Luna"], ["gpt-5.6-luna", "GPT-5.6 Luna"]],
   };
-  const models = (lists[provider] ?? []).map(([id, name]) => ({ id, name }));
+  const models = lists[provider].map(([id, name]) => ({ id, name }));
   return { provider, models, current: models[0]?.id ?? null };
 }
 

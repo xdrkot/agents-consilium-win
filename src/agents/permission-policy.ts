@@ -72,7 +72,8 @@ function realish(p: string): string {
   const tail: string[] = [];
   for (;;) {
     try {
-      return path.join(realpathSync(head), ...tail);
+      // "native" also spells out Windows short names (ALEXK~1) and the case on disk.
+      return path.join(realpathSync.native(head), ...tail);
     } catch {
       const parent = path.dirname(head);
       if (parent === head) return p;

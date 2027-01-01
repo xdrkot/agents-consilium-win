@@ -1,8 +1,9 @@
+# Both sides get the same model, so the stronger argument wins and not the stronger model.
 name: Дебати
 scenario: debate
 language: auto
 rounds: { critique: 2, early_stop: true }
-moderator: { provider: claude, fallback: gemini }
+moderator: { fallback: sonnet }
 participants:
-  - { id: pro, provider: claude, model: sonnet, role: advocate, stance: pro }
-  - { id: con, provider: gemini, role: advocate, stance: con }
+  - { id: pro, model: sonnet, role: advocate, stance: pro }
+  - { id: con, model: sonnet, role: advocate, stance: con }

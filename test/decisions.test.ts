@@ -3,7 +3,6 @@ import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ConnectionStore } from "../src/agents/connections.js";
 import { BUILTIN_DIR } from "../src/config/load.js";
 import { DecisionManager, type DecisionInput } from "../src/server/decisions.js";
 import { createConsiliumServer } from "../src/server/server.js";
@@ -217,7 +216,6 @@ describe("the decisions API", () => {
       configDirs: { builtin: BUILTIN_DIR, user: path.join(root, "user") },
       settingsFile: path.join(root, "user", "settings.json"),
       spacesFile: path.join(root, "user", "spaces.json"),
-      connections: new ConnectionStore(path.join(root, "user", "connections.json"), {}, async () => null),
     });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     servers.push(server);

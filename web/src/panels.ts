@@ -21,10 +21,15 @@ export function draftOf(p: MetaPanel): PanelDraft {
   };
 }
 
-/** Another agent moderates: when it was the fallback, the two change places. */
+/** Another model moderates: when it was the fallback, the two change places. A fallback model of the old provider means nothing to a new one. */
 export function moderatorWith(m: Moderator, provider: ProviderId, model?: string): Moderator {
-  const fallback = m.fallback === provider ? m.provider : m.fallback;
-  return { provider, ...(model ? { model } : {}), ...(fallback && fallback !== provider ? { fallback } : {}) };
+  const next = { provider, ...(model ? { model } : {}) };
+  if (provider === m.provider) {
+    const fallback = m.fallback === model ? m.model : m.fallback;
+    return { ...next, ...(fallback && fallback !== model ? { fallback } : {}) };
+  }
+  const other = m.fallback && m.fallback in PROVIDER_NAMES && m.fallback !== provider ? m.fallback : m.provider;
+  return { ...next, fallback: other };
 }
 
 /** Why the name cannot be saved, or null. Built-in panels are known by their names in both languages. */
@@ -47,7 +52,7 @@ export function useDisconnected(login = false): Set<ProviderId> {
   useEffect(() => {
     let live = true;
     api.setup({ login }).then(
-      (s) => live && setOff(new Set(s.agents.filter((a) => (a.mode === "api" ? !a.ready : !a.installed || a.signedIn === false)).map((a) => a.provider))),
+      (s) => live && setOff(new Set(s.agents.filter((a) => !a.installed || a.signedIn === false).map((a) => a.provider))),
       () => {},
     );
     return () => {

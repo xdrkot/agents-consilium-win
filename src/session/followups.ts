@@ -1,8 +1,9 @@
-import { readFile, rename, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { ConsiliumResult } from "../orchestrator/orchestrator.js";
 import { MODERATOR, type FollowUp } from "../orchestrator/followup.js";
 import { withChartTables } from "../report/chart.js";
+import { replaceFile } from "../storage/json-file.js";
 
 export const FOLLOWUPS_FILE = "followups.json";
 
@@ -19,7 +20,7 @@ export async function readFollowUps(dir: string): Promise<FollowUp[]> {
 export async function writeFollowUps(dir: string, items: FollowUp[]): Promise<void> {
   const file = path.join(dir, FOLLOWUPS_FILE);
   await writeFile(`${file}.tmp`, JSON.stringify({ version: 1, items }, null, 2));
-  await rename(`${file}.tmp`, file);
+  await replaceFile(`${file}.tmp`, file);
 }
 
 /** The report.md section with the answered questions; "" when nothing was answered. */

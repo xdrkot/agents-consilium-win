@@ -11,6 +11,7 @@ import { SpaceBadge } from "../spaces";
 import { isLive, type SessionSummary, type Space } from "../types";
 import { Icon } from "./icons";
 import { t } from "../i18n";
+import { revealLabel } from "../system";
 
 export type SessionAction = "rename" | "followUp";
 
@@ -124,7 +125,7 @@ export function SessionMenu({
       ...(s.hasReport ? [{ id: "followUp", label: t("New question with this report") }] : []),
       ...(s.series ? [{ id: "series", label: t("Open the series") }] : s.hasReport ? [{ id: "repeat", label: t("Repeat on a schedule…") }] : []),
       ...(s.hasReport ? [{ id: "download", label: t("Download the report (.md)") }] : []),
-      ...(host.revealSession ? [{ id: "reveal", label: t("Show in Finder") }] : []),
+      ...(host.revealSession ? [{ id: "reveal", label: revealLabel() }] : []),
       ...(s.status === "running" ? [{ id: "stop", label: t("Stop with a summary"), hint: t("the moderator summarizes what was said") }] : []),
       { type: "separator" },
       { id: "delete", label: t("Delete…"), enabled: !live },
@@ -202,7 +203,7 @@ export function SessionMenu({
           {host.revealSession && (
             <button type="button" class="menu-item" role="menuitem" onClick={reveal}>
               <Icon name="folder" size={17} />
-              <span class="grow">{t("Show in Finder")}</span>
+              <span class="grow">{revealLabel()}</span>
             </button>
           )}
           {s.status === "running" && (

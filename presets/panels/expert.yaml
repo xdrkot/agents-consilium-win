@@ -1,8 +1,9 @@
+# Different models on purpose: they err in different ways, so the critique has something to catch.
 name: Експертна панель
 language: auto
 rounds: { critique: 2, early_stop: true }
-moderator: { provider: claude, fallback: gemini }
+moderator: { fallback: sonnet }
 participants:
-  - { id: analyst, provider: claude, model: sonnet, role: analyst }
-  - { id: skeptic, provider: gemini, role: skeptic }
-  - { id: pragmatist, provider: gpt, role: pragmatist }
+  - { id: analyst, model: sonnet, role: analyst }
+  - { id: skeptic, model: opus, role: skeptic }
+  - { id: pragmatist, model: haiku, role: pragmatist }

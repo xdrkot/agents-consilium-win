@@ -12,7 +12,7 @@ const panel = (id: string, more: Partial<MetaPanel> = {}): MetaPanel =>
     moderator: { provider: "claude" },
     participants: [
       { id: "analyst", provider: "claude", role: "analyst", model: "opus" },
-      { id: "skeptic", provider: "gpt", role: "skeptic" },
+      { id: "skeptic", provider: "claude", model: "haiku", role: "skeptic" },
     ],
     ...more,
   }) as MetaPanel;
@@ -51,7 +51,7 @@ describe("whether the line-up differs from its panel", () => {
 
   it("notices a moderator changed by its model or in the form", () => {
     expect(lineupChanged(p, { ...own, models: { "@moderator": "opus" } })).toBe(true);
-    expect(lineupChanged(p, { ...own, moderator: { provider: "gpt" } })).toBe(true);
+    expect(lineupChanged(p, { ...own, moderator: { provider: "claude", model: "haiku" } })).toBe(true);
   });
 });
 

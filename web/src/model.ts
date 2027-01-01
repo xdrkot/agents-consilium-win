@@ -17,7 +17,17 @@ export function initials(title: string): string {
   return ((words[0]?.[0] ?? "?") + (words[1]?.[0] ?? words[0]?.[1] ?? "")).toUpperCase();
 }
 
-/** "gemini", "claude · fable", or just the model when its name already says the provider ("gpt-6"). */
+/** What tells one seat's agent from another's: "Opus", "gpt-6-luna"; the provider's name while its model is not known. */
+export function modelName(model?: string, provider = "claude"): string {
+  if (!model || model === "default") return PROVIDER_NAMES[provider] ?? provider;
+  const family = /opus|sonnet|haiku|fable/i.exec(model)?.[0].toLowerCase();
+  return family ? family[0]!.toUpperCase() + family.slice(1) : model;
+}
+
+/** Who stands in for a moderator: a provider, or another model of the moderator's own. */
+export const fallbackName = (fallback: string): string => PROVIDER_NAMES[fallback] ?? modelName(fallback);
+
+/** "claude", "claude · fable", or just the model when its name already says Claude ("claude-opus-5-5"). */
 export function providerLine(provider: ProviderId | string, model?: string): string {
   const name = (PROVIDER_NAMES[provider] ?? provider).toLowerCase();
   if (!model) return name;

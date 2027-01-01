@@ -1,0 +1,10 @@
+# Models of three companies: they err in different ways, so agreement between them says more.
+# Gemini and GPT take one seat each and answer twice, to fit their free plans; Claude does the rest.
+name: Мішана панель
+language: auto
+rounds: { critique: 1, early_stop: true }
+moderator: { provider: claude, fallback: haiku }
+participants:
+  - { id: analyst, provider: claude, model: sonnet, role: analyst }
+  - { id: skeptic, provider: gpt, role: skeptic }
+  - { id: pragmatist, provider: gemini, role: pragmatist }

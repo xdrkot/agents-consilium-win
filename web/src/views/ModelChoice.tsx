@@ -15,6 +15,8 @@ export function ModelChoice({ id, question, title, moderator }: { id: string; qu
   const [error, setError] = useState<string | null>(null);
   // Offer a working model right away, so that one click is enough.
   useEffect(() => {
+    // A free plan's limit covers all its models and opens again in days: Claude takes the seat.
+    if (from.provider !== "claude" && reason.startsWith("rate_limit")) return setPick({ provider: "claude" });
     let live = true;
     void loadModels(from.provider).then((l) => {
       const other = l.models.find((m) => m.id === l.current && m.id !== from.model) ?? l.models.find((m) => m.id !== from.model);

@@ -1,10 +1,9 @@
 import http from "node:http";
 import path from "node:path";
-import { connections as defaultConnections } from "../agents/connections.js";
 import { ConfigError } from "../config/load.js";
 import { EvalError, EvalManager } from "../eval/runner.js";
 import { SpaceError, SpaceStore } from "../project/spaces.js";
-import { type ServerContext, type ServerOptions, unreadableConnections } from "./context.js";
+import type { ServerContext, ServerOptions } from "./context.js";
 import { DecisionError, DecisionManager } from "./decisions.js";
 import { checkHost, checkWriteRequest, decodePath, hasBearer, hasToken, HttpError, parseUrl, safeEqual, sendJson, TOKEN_COOKIE } from "./http.js";
 import { PastRuns } from "./forecast.js";
@@ -20,7 +19,7 @@ import { handleForecast, handlePlanned } from "./routes/forecast.js";
 import { handlePanels } from "./routes/panels.js";
 import { handleSeries } from "./routes/series.js";
 import { handleSessions } from "./routes/sessions.js";
-import { handleConnections, handleModels, handleRoles, handleSetup, handleUploads, handleUsage } from "./routes/setup.js";
+import { handleModels, handleRoles, handleSetup, handleUploads, handleUsage } from "./routes/setup.js";
 import { SeriesError, SeriesManager } from "./series.js";
 import { SessionBusyError, SessionManager } from "./sessions.js";
 import { startSession } from "./start-session.js";
@@ -33,18 +32,17 @@ import { appVersion } from "../version.js";
 export type { ServerOptions } from "./context.js";
 export { CSRF_HEADER } from "./http.js";
 export type { MetaPanel } from "./meta.js";
-export { defaultWebDir, mcpBridgePath } from "./paths.js";
+export { defaultWebDir, mcpBridge } from "./paths.js";
 
 export function createConsiliumServer(opts: ServerOptions): { server: http.Server; sessions: SessionManager; evals: EvalManager; series: SeriesManager; decisions: DecisionManager; /** Dev builds only. */ planned?: PlannedLaunches } {
   const sessions = new SessionManager({ sessionsDir: opts.sessionsDir, createAgent: opts.createAgent, ledger: opts.ledger, configDirs: opts.configDirs, limits: () => currentLimits(true) });
-  const store = opts.connections ?? defaultConnections;
   const webDir = opts.webDir ?? defaultWebDir();
   const ledger = opts.ledger === undefined ? LEDGER : opts.ledger;
   const evals = new EvalManager({ sessions, createAgent: opts.createAgent, configDirs: opts.configDirs, ledger });
   const uploads = new UploadStore(path.join(opts.sessionsDir, ".uploads"));
   const uploadsReady = uploads.reset();
   const settingsFile = opts.settingsFile ?? SETTINGS_FILE;
-  const currentLimits = limitsReader({ sessions: () => sessions, liveLimits: opts.liveLimits });
+  const currentLimits = limitsReader({ sessions: () => sessions, live: opts.liveLimits });
 
   const spaces = new SpaceStore(opts.spacesFile);
   const series = new SeriesManager({
@@ -55,7 +53,7 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
     devTools: opts.devTools,
   });
   const decisions = new DecisionManager({ sessions, file: opts.decisionsFile ?? path.join(opts.sessionsDir, ".decisions.json") });
-  const ctx: ServerContext = { opts, sessions, evals, series, decisions, spaces, store, settingsFile, ledger, uploads, uploadsReady, drafts: new Map(), currentLimits };
+  const ctx: ServerContext = { opts, sessions, evals, series, decisions, spaces, settingsFile, ledger, uploads, uploadsReady, drafts: new Map(), currentLimits };
   // The launch forecast and what comes with it exist only in dev builds.
   const dev = opts.devTools
     ? {
@@ -111,13 +109,12 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
     if (req.method !== "GET" && req.method !== "HEAD") checkWriteRequest(req, isFileBody ? "application/octet-stream" : "application/json");
 
     // GET /api/meta
-    if (req.method === "GET" && parts.length === 2 && parts[1] === "meta") return sendJson(res, 200, { ...(await meta(opts.configDirs)), version: appVersion(), devTools: !!opts.devTools, ...(dev ? { forecast: (await readSettings(settingsFile)).forecast === true } : {}), ...(await unreadableConnections(store)) });
+    if (req.method === "GET" && parts.length === 2 && parts[1] === "meta") return sendJson(res, 200, { ...(await meta(opts.configDirs)), version: appVersion(), devTools: !!opts.devTools, ...(dev ? { forecast: (await readSettings(settingsFile)).forecast === true } : {}) });
     if (req.method === "GET" && parts.length === 2 && parts[1] === "usage") return handleUsage(ctx, route);
     // GET /api/search?q=...: the query in the questions and reports of all sessions
     if (req.method === "GET" && parts.length === 2 && parts[1] === "search") return sendJson(res, 200, await sessions.search(url.searchParams.get("q") ?? ""));
     if (parts[1] === "uploads") return handleUploads(ctx, route);
     if (parts[1] === "models" && parts.length === 2 && req.method === "GET") return handleModels(ctx, route);
-    if (parts[1] === "connections" && parts.length === 3) return handleConnections(ctx, route);
     if (parts[1] === "setup" && parts.length === 2) return handleSetup(ctx, route);
     if (parts[1] === "context" && parts[2] === "peek" && parts.length === 3) return handleContextPeek(ctx, route);
     if (parts[1] === "context" && parts[2] === "prepare" && parts.length === 3) return handleContextPrepare(ctx, route);
@@ -125,7 +122,7 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
     if (parts[1] === "roles" && parts.length === 3) return handleRoles(ctx, route);
     if (parts[1] === "panels") return handlePanels(ctx, route);
     if (parts[1] === "evals" && opts.devTools) return handleEvals(ctx, route);
-    if (parts[1] === "forecast" && dev) return handleForecast(ctx, dev.pastRuns, route);
+    if (parts[1] === "forecast" && dev) return handleForecast(dev.pastRuns, route);
     if (parts[1] === "planned" && dev) return handlePlanned(ctx, dev.planned, route);
     if (parts[1] === "series") return handleSeries(ctx, route);
     if (parts[1] === "decisions") return handleDecisions(ctx, route);
